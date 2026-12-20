@@ -23,7 +23,7 @@ private fun scoreParts(plan: Plan, totals: List<Double?>, fraction: Double): Lis
     }
 }
 
-private fun indexOfParts(parts: List<Double>) = (parts.average() * 10).roundToInt() / 10.0
+internal fun indexOfParts(parts: List<Double>) = (parts.average() * 10).roundToInt() / 10.0
 
 // An unweighted snack contributes to the daily totals only.
 private fun List<Meal>.intake():List<Double?> = metrics.indices.map { i ->

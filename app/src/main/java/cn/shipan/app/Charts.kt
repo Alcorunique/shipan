@@ -58,6 +58,7 @@ import kotlin.math.*
 
 private class TouchActions(
     val select: (Float) -> Unit,
+    val tap: (Float) -> Unit,
     val move: (Float, Float, Float) -> Unit,
     val swipe: (Int) -> Unit,
     val finish: () -> Unit
@@ -90,7 +91,7 @@ private fun Modifier.chartTouch(period: Int, actions: State<TouchActions>) = poi
             val finger = event.changes.first()
             if (event.changes.any { it.isConsumed }) break
             if (event.changes.none { it.pressed }) {
-                if (!panning && !inspecting) actions.value.select(fraction(finger.position.x))
+                if (!panning && !inspecting) actions.value.tap(fraction(finger.position.x))
                 if (panning && period in 1..3) actions.value.finish()
                 if (period == 0 && panning && abs(distance) > 32.dp.toPx()) {
                     actions.value.swipe(if (distance > 0) -1 else 1)
@@ -130,7 +131,12 @@ fun MarketChart(vm:MarketModel,day:Day,metric:Int,info:()->Unit,settings:()->Uni
     val minimum=if(line) maximum else min(6,maximum)
     var span by rememberSaveable(period,maximum){mutableFloatStateOf(if(line) maximum.toFloat() else min(36,maximum).toFloat())}
     var back by rememberSaveable(period,maximum){mutableFloatStateOf(0f)}
-    var node by rememberSaveable(period,day.date){mutableIntStateOf(-1)}
+    var node by rememberSaveable(period,day.date,metric,vm.book){mutableIntStateOf(-1)}
+    var detail by rememberSaveable(period,day.date,metric,vm.book){mutableStateOf(false)}
+    val moves=remember(day,metric,series,period) {
+        if(period==0) intradayMoves(day,metric,series) else emptyList()
+    }
+    val held=period==0 && moves.isNotEmpty() && market.at(day.date,metric).held!=null
     var inspect by rememberSaveable(period){mutableStateOf(false)}
     val count=span.roundToInt().coerceIn(minimum,maximum)
     val start=(maximum-count-back.roundToInt()).coerceIn(0,maximum-count)
@@ -162,8 +168,13 @@ fun MarketChart(vm:MarketModel,day:Day,metric:Int,info:()->Unit,settings:()->Uni
         if(line && period==0) vm.selected=day.date.plusDays(dir.toLong()).coerceIn(market.start,vm.today)
         else pick((if(cursor==null) start+window.lastIndex else selected)+dir)
     }
+    fun locate(x:Float)=start+(x*count).toInt().coerceIn(0,count-1)
+    fun showNode(i:Int) {
+        pick(i)
+        if(i in moves.indices) detail=true
+    }
     val actions=rememberUpdatedState(TouchActions(
-        {pick(start+(it*count).toInt().coerceIn(0,count-1))},::transform,::step, {
+        {pick(locate(it))},{showNode(locate(it))},::transform,::step, {
             if(cursor==null && window.isNotEmpty()) vm.selected=window.last().date
         }))
     val focusDay=vm.day(shown.date)
@@ -195,7 +206,9 @@ fun MarketChart(vm:MarketModel,day:Day,metric:Int,info:()->Unit,settings:()->Uni
             if(wide) Text(indexTitle(metric)+"  "+shown.close.price(),color=ink,fontSize=15.sp)
             periods.forEachIndexed { i,name->
                 val active=i==period
-                Box(Modifier.weight(1f).fillMaxHeight().semantics {this.selected=active}.clickable {period=i},contentAlignment=Alignment.Center) {
+                Box(Modifier.weight(1f).fillMaxHeight().semantics {this.selected=active}.clickable {
+                    if(i==0 && active && moves.isNotEmpty()) showNode(selected) else period=i
+                },contentAlignment=Alignment.Center) {
                     Text(name,fontSize=16.sp,color=if(active) ink else muted,fontWeight=if(active) FontWeight.Medium else FontWeight.Normal)
                     if(active) Box(Modifier.align(Alignment.BottomCenter).size(15.dp,3.dp).background(up,RoundedCornerShape(2.dp)))
                 }
@@ -224,18 +237,33 @@ fun MarketChart(vm:MarketModel,day:Day,metric:Int,info:()->Unit,settings:()->Uni
                             })
                     }
                 }}
-            } else Text(if(period==0) "餐后分时   "+day.date else "近五日 · 餐后点位",modifier=Modifier.weight(1f),color=muted,fontSize=13.sp)
+            } else if(period==0) {
+                Text(if(moves.isEmpty()) "餐后分时" else shown.nodeLabel()+"详情 ›",
+                    color=if(moves.isEmpty()) muted else accent,fontSize=14.sp,fontWeight=FontWeight.Medium,
+                    modifier=Modifier.clickable(enabled=moves.isNotEmpty()) { showNode(selected) }.padding(vertical=6.dp))
+                Spacer(Modifier.weight(1f))
+                if(moves.isNotEmpty()) Note("点图查看明细  ")
+                if(!wide) {
+                    ZoomKey("今",true){inspect=false;node=-1;vm.selected=vm.today}
+                    Spacer(Modifier.width(8.dp))
+                    ZoomKey(if(large) "×" else "⛶",true){fullscreen=!large}
+                }
+            } else Text("近五日 · 餐后点位",modifier=Modifier.weight(1f),color=muted,fontSize=13.sp)
             if(!line) Text(if(vm.showMacd) "MACD ▾" else "副图 ▸",fontSize=12.sp,color=muted,modifier=Modifier.clickable {
                 vm.showMacd=!vm.showMacd;vm.settings()
             }.padding(vertical=5.dp))
         }
         val screen=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
         val macd=vm.showMacd && !line && !wide
-        val bounds=if(large) Modifier.weight(1f) else Modifier.height(((screen-420).coerceIn(348,545)-if(macd) 0 else 58).dp)
+        val bounds=when {
+            large -> Modifier.weight(1f)
+            period==0 -> Modifier.height((screen-565).coerceIn(192,320).dp)
+            else -> Modifier.height(((screen-420).coerceIn(348,545)-if(macd) 0 else 58).dp)
+        }
         Box(bounds.fillMaxWidth()) {
             QuotePlot(window,period,meansOnly,vm.maMask,cursor,inspect,colors,macd,
                 Modifier.fillMaxSize().chartTouch(period,actions))
-            if(!wide || !large) Row(Modifier.fillMaxWidth().fillMaxHeight(if(macd) .50f else .66f).padding(horizontal=5.dp),
+            if(period!=0 && (!wide || !large)) Row(Modifier.fillMaxWidth().fillMaxHeight(if(macd) .50f else .66f).padding(horizontal=5.dp),
                 horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.Bottom) {
                 val pivot=cursor?.let {(it+.5f)/count}?:1f
                 ZoomKey("今",true){back=0f;inspect=false;node=-1;vm.selected=vm.today}
@@ -248,7 +276,8 @@ fun MarketChart(vm:MarketModel,day:Day,metric:Int,info:()->Unit,settings:()->Uni
                 ZoomKey(if(large) "×" else "⛶",true){fullscreen=!large}
             }
         }
-        if(inspect || line) ChartDetails(period,focus,focusDay,wide,meansOnly)
+        if(period==0 && !large) IntradayList(day,moves,selected,held,::showNode)
+        else if(inspect || line) ChartDetails(period,focus,focusDay,wide,meansOnly)
     }
     Column(Modifier.fillMaxWidth()){chart(false,false)}
     if (fullscreen) {
@@ -270,6 +299,7 @@ fun MarketChart(vm:MarketModel,day:Day,metric:Int,info:()->Unit,settings:()->Uni
             }
         }
     }
+    if(detail && selected in moves.indices) MoveSheet(day,metric,moves,selected,held,::pick){detail=false}
 }
 
 @Composable
@@ -328,7 +358,7 @@ private fun QuotePlot(quotes:List<Quote>,period:Int,meansOnly:Boolean,mask:Int,c
         val compact = size.height < 242.dp.toPx()
         val volBottom=size.height*(if(macd) .80f else 1f)
         val volTop=volBottom-size.height*(if(macd) .145f else .20f)
-        val priceBottom=volTop-(if(compact) 30.dp else 43.dp).toPx()
+        val priceBottom=volTop-(if(period==0 && size.height>=168.dp.toPx()) 40.dp else if(compact) 30.dp else 43.dp).toPx()
         val startY=1.dp.toPx()
         val height=priceBottom-startY
         val room=min(16.dp.toPx(),height*.14f)
@@ -364,7 +394,8 @@ private fun QuotePlot(quotes:List<Quote>,period:Int,meansOnly:Boolean,mask:Int,c
             }
         }
         val volY=volTop-10.dp.toPx()
-        label(pen,"热量  "+kcal+" kcal",axisX,volY,if((quote.delta?:0.0)>0) rise else if((quote.delta?:0.0)<0) fall else axis,Paint.Align.LEFT)
+        val volumeLabel=if(period==0 && quote.kcal==null) "各餐热量 · kcal" else "热量  "+kcal+" kcal"
+        label(pen,volumeLabel,axisX,volY,if(quote.kcal==null) axis else if((quote.delta?:0.0)>0) rise else if((quote.delta?:0.0)<0) fall else axis,Paint.Align.LEFT)
         if(!line && width>266.dp.toPx()){
             label(pen,"M5:"+quote.volMa.getOrNull(0).fmt(0),right*.43f,volY,text,Paint.Align.LEFT)
             label(pen,"M10:"+quote.volMa.getOrNull(1).fmt(0),right*.71f,volY,colors[1],Paint.Align.LEFT)
@@ -417,7 +448,18 @@ private fun QuotePlot(quotes:List<Quote>,period:Int,meansOnly:Boolean,mask:Int,c
                 } else drawRect(color, corner, volume)
             }
         }
-        if(line) trace(tracePoints,intradayColor,1.45.dp.toPx(),2.5.dp.toPx())
+        if(line) {
+            trace(tracePoints,intradayColor,1.45.dp.toPx(),2.5.dp.toPx())
+            if(period==0) tracePoints.forEachIndexed { i,point->
+                if(point!=null) {
+                    val prior=quotes.getOrNull(i-1)?.close ?: quotes[i].base
+                    val delta=(quotes[i].close?:0.0)-(prior?:0.0)
+                    val tone=if(delta>0) rise else if(delta<0) fall else axis
+                    if(i==cursor) drawCircle(tone.copy(alpha=.20f),10.dp.toPx(),point)
+                    drawCircle(tone,4.dp.toPx(),point)
+                }
+            }
+        }
         else {
             for(j in visible.reversed()) {
                 val points=quotes.mapIndexed {i,q->q.ma[j]?.let {Offset(x(i),y(it))}}
@@ -448,7 +490,7 @@ private fun QuotePlot(quotes:List<Quote>,period:Int,meansOnly:Boolean,mask:Int,c
             trace(quotes.mapIndexed {i,q->Offset(x(i),my(q.dea))},colors[1],1.15.dp.toPx())
             if(cursor!=null && inspect) drawLine(guide,Offset(x(focus),a),Offset(x(focus),b),border,pathEffect=dash)
         }
-        val ticks = min(quotes.size, if(period==4) 5 else (width / 65.dp.toPx()).toInt().coerceIn(2, 8))
+        val ticks = min(quotes.size, if(period==0) 6 else if(period==4) 5 else (width / 65.dp.toPx()).toInt().coerceIn(2, 8))
         repeat(ticks) { j ->
             val i = if (ticks == 1) 0 else (j.toFloat() * quotes.lastIndex / (ticks - 1)).roundToInt()
             val q = quotes[i]

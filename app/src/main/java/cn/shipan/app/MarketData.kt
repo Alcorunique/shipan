@@ -27,10 +27,10 @@ data class Quote(val date:LocalDate, val bar:Bar?, val kcal:Double?, val held:Do
 
 const val DAILY_LIMIT = .10
 private const val SEED_SWING = .015
-private const val CENTS_PER_UNIT = POINTS_PER_UNIT * 100.0
+internal const val CENTS_PER_UNIT = POINTS_PER_UNIT * 100.0
 
 // Limit the rounded price too, so a fraction of a cent can't push it past the cap.
-private fun settle(open:Double, rate:Double):Double {
+internal fun settle(open:Double, rate:Double):Double {
     val cents=round(open*CENTS_PER_UNIT)
     val limit=floor(cents*DAILY_LIMIT)
     val delta=round(cents*rate).coerceIn(-limit,limit)
@@ -60,12 +60,13 @@ fun marketRate(score:Double,parts:List<Double?>,metric:Int):Double {
     return normal + (-DAILY_LIMIT-normal)*stress*stress
 }
 // Every point starts from the same previous close. No compounding between meals.
+internal fun Double.mealLimit()=coerceIn(-.015,.015)
 private fun mealRate(point:Point,metric:Int) =
-    marketRate(point.score,point.parts,metric).coerceIn(-.015,.015)
+    marketRate(point.score,point.parts,metric).mealLimit()
 
 fun Report.project(open:Double,metric:Int)=score?.let {
     val rate=marketRate(it,parts,metric)
-    val diet=if(slot!=null) rate.coerceIn(-.015,.015) else rate+(DAILY_LIMIT-rate)*precision
+    val diet=if(slot!=null) rate.mealLimit() else rate+(DAILY_LIMIT-rate)*precision
     settle(open,diet+if(metric in headline) activityBonus else 0.0)
 }
 
