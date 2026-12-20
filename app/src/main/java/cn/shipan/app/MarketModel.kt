@@ -24,7 +24,7 @@ private fun JSONObject.plan():Plan {
     return p
 }
 private fun Day.json() = JSONObject().put("date", date).put("plan", plan.json()).put("closed",closed)
-    .put("weight",weight).put("meals",JSONArray(meals.map { meal ->
+    .put("seeded",seeded).put("weight",weight).put("meals",JSONArray(meals.map { meal ->
         JSONObject().put("slot",meal.slot).put("skipped",meal.skipped).put("foods",JSONArray(meal.foods.map { f ->
             JSONObject().put("name",f.name).put("grams",f.grams).put("source",f.source)
                 .put("values",JSONArray().apply { f.values.forEach { put(it ?: JSONObject.NULL) } })
@@ -37,7 +37,7 @@ private fun JSONObject.day():Day {
             val f=getJSONObject(j)
             val v=f.getJSONArray("values").run { ls { k -> if(isNull(k)) null else getDouble(k) } }
             require(v.size==4 && v.all { it==null || it in 0.0..1e8 })
-            Food(f.getString("name"),f.getDouble("grams"),v,f.getString("source")).also {
+            Food(f.getString("name"),f.getDouble("grams"),v,f.getString("source").replace("演示","模拟")).also {
                 require(it.name.isNotBlank() && it.name.length<=256 && it.grams in 0.0..1e7 && it.source.length<=512)
             }
         } }
@@ -47,7 +47,7 @@ private fun JSONObject.day():Day {
     } }
     require(meals.distinctBy { it.slot }.size==meals.size)
     val weight=if(isNull("weight")) null else getDouble("weight").also { require(it in 0.1..1500.0) }
-    return Day(LocalDate.parse(getString("date")),getJSONObject("plan").plan(),meals,getBoolean("closed"),weight)
+    return Day(LocalDate.parse(getString("date")),getJSONObject("plan").plan(),meals,getBoolean("closed"),weight,optBoolean("seeded",false))
         .also { require(!it.closed || it.ready()) }
 }
 fun Day.ready() = plan.ratios.indices.all { i -> plan.ratios[i]==0 || meals.any { it.slot==i } } &&
@@ -59,7 +59,19 @@ class MarketModel(private val app:Application):AndroidViewModel(app) {
     private val dao get()=db.records()
     var today by mutableStateOf(LocalDate.now())
         private set
-    var marketIndex by mutableIntStateOf(-1)
+    var defaultIndex by mutableIntStateOf(prefs.getInt("defaultIndex",STATUS).takeIf {it in headline}?:STATUS)
+    var marketIndex by mutableIntStateOf(defaultIndex)
+    var defaultPeriod by mutableIntStateOf(prefs.getInt("defaultPeriod",1))
+    var maMask by mutableIntStateOf(prefs.getInt("maMask",15))
+    var showMacd by mutableStateOf(prefs.getBoolean("macd",true))
+    var nickname by mutableStateOf(prefs.getString("nickname","").orEmpty())
+    var height by mutableStateOf(prefs.getString("height","").orEmpty())
+    var age by mutableStateOf(prefs.getString("age","").orEmpty())
+    var targetWeight by mutableStateOf(prefs.getString("targetWeight","").orEmpty())
+    val ai=DeepSeek(app)
+    var connected by mutableStateOf(ai.configured())
+    private var anchor by mutableStateOf(today)
+    val market by derivedStateOf { MarketData(days,today,anchor,demo) }
     var averageView by mutableStateOf(prefs.getBoolean("averageView",false))
         private set
     fun chooseAverage(average:Boolean) {
@@ -69,7 +81,7 @@ class MarketModel(private val app:Application):AndroidViewModel(app) {
     var selected by mutableStateOf(today)
     var demo by mutableStateOf(prefs.getBoolean("demo",true))
         private set
-    var light by mutableStateOf(prefs.getBoolean("paperTheme",true))
+    var light by mutableStateOf(prefs.getBoolean("paperTheme3",false))
     var endpoint by mutableStateOf(prefs.getString("url","").orEmpty())
     var favorites by mutableStateOf(prefs.getString("stars","01").orEmpty())
     var days by mutableStateOf(emptyList<Day>())
@@ -87,7 +99,12 @@ class MarketModel(private val app:Application):AndroidViewModel(app) {
         ?: (if(!demo) plans.minByOrNull { it.key }?.value else null) ?: Plan()
     fun day(date:LocalDate=selected)=days.find { it.date==date } ?: Day(date,planFor(date))
     fun settings() {
-        prefs.edit().putBoolean("demo",demo).putBoolean("paperTheme",light)
+        prefs.edit().putBoolean("demo",demo).putBoolean("paperTheme3",light)
+            .putInt("defaultIndex",defaultIndex).putInt("defaultPeriod",defaultPeriod)
+            .putInt("maMask",maMask).putBoolean("macd",showMacd)
+            .putString("nickname",nickname).putString("height",height)
+            .putString("age",age).putString("targetWeight",targetWeight)
+            .putString("start$book",anchor.toString())
             .putString("url",endpoint).putString("stars",favorites).apply()
     }
     fun toast(msg:String) = Toast.makeText(app,msg,Toast.LENGTH_SHORT).show()
@@ -119,27 +136,31 @@ class MarketModel(private val app:Application):AndroidViewModel(app) {
         val (history,versions)=withContext(Dispatchers.IO) {
             var rows=dao.read(id)
             if(useDemo && (reset || rows.isEmpty())) {
-                val data=extendedDemo(today).map { row(it,id) }
+                val data=simulationYear(today).map { row(it,id) }
                 db.runInTransaction { dao.clear(id); dao.put(data) }
                 rows=data
             }
             val (p,d)=rows.partition { it.stamp.startsWith("p") }
             val saved=d.map { JSONObject(it.body).day() }
-            val history=if(useDemo && saved.size==30) extendedDemo(today,saved) else saved
+            val history=if(useDemo && saved.size in 1..365 && !prefs.contains("annualSim"))
+                simulationYear(today,saved) else saved
             if(history.size>saved.size) dao.put(history.take(history.size-saved.size).map { row(it,id) })
             history to p.associate {
                 LocalDate.parse(it.stamp.drop(1)) to JSONObject(it.body).plan()
             }
         }
+        anchor=if(reset) today else prefs.getString("start$id",null)?.let {LocalDate.parse(it)} ?: today
+        if(useDemo) prefs.edit().putBoolean("annualSim",true).apply()
         days=history
         plans=versions
         selected=today
+        marketIndex=defaultIndex
         demo=useDemo
         failure=false
         settings()
     }
     fun save(d:Day, done:()->Unit={})=runIo("记录未能保存，请重试") {
-        val entry=if(d.closed && !d.ready()) d.copy(closed=false) else d
+        val entry=d.copy(closed=d.closed && d.ready(),seeded=false)
         withContext(Dispatchers.IO) { dao.put(listOf(row(entry))) }
         days=(days.filterNot { it.date==d.date } + entry).sortedBy { it.date }
         done()
@@ -157,7 +178,7 @@ class MarketModel(private val app:Application):AndroidViewModel(app) {
         val history=days
         val versions=plans
         withContext(Dispatchers.IO) {
-            val data=JSONObject().put("version",1).put("demo",demo)
+            val data=JSONObject().put("version",1).put("demo",demo).put("start",anchor.toString())
                 .put("days",JSONArray(history.map { it.json() }))
                 .put("plans",JSONObject().apply { versions.forEach { (d,p)-> put(d.toString(),p.json()) } })
             requireNotNull(app.contentResolver.openOutputStream(uri,"wt")).bufferedWriter().use { it.write(data.toString()) }
@@ -166,7 +187,7 @@ class MarketModel(private val app:Application):AndroidViewModel(app) {
     }
     fun restore(uri:Uri)=runIo("导入失败，请检查文件和账本类型。原记录已保留") {
         switching=true
-        val (history,versions)=withContext(Dispatchers.IO) {
+        val (history,versions,origin)=withContext(Dispatchers.IO) {
             val bytes=requireNotNull(app.contentResolver.openInputStream(uri)).use { input ->
                 val buf=ByteArray(8192)
                 val out=java.io.ByteArrayOutputStream()
@@ -181,14 +202,19 @@ class MarketModel(private val app:Application):AndroidViewModel(app) {
             val data=JSONObject(bytes.decodeToString())
             require(data.getInt("version")==1 && data.getBoolean("demo")==demo)
             val items=data.getJSONArray("days").run { ls { getJSONObject(it).day() } }.sortedBy { it.date }
+            require(demo || items.none {it.seeded})
             require(items.distinctBy { it.date }.size==items.size && items.all { it.date.year>=1900 && it.date<=today })
             val versions=data.getJSONObject("plans").run {
                 keys().asSequence().associate { LocalDate.parse(it) to getJSONObject(it).plan() }
             }
+            val launch=LocalDate.parse(data.optString("start",today.toString()))
+            require(launch.year>=1900 && launch<=today)
             val rows=items.map { row(it) }+versions.map { planRow(it.key,it.value) }
             db.runInTransaction { dao.clear(book); dao.put(rows) }
-            items to versions
+            Triple(items,versions,launch)
         }
+        anchor=origin
+        settings()
         days=history
         plans=versions
         selected=today

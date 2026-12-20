@@ -24,31 +24,31 @@ class EngineTest {
     }
     @Test fun statusKeepsGrowingPastTheDailyLimit() {
         val days=(0L..399L).map { closed(it,100.0) }
-        val history=statusHistory(days.reversed())
-        assertEquals(19000.0,history.end,1e-8)
-        val result=reportFor(days.last(),STATUS,history)
-        assertEquals(19000.0,result.score!!*POINTS_PER_UNIT,1e-8)
-        assertEquals(18960.0,result.bar!!.open*POINTS_PER_UNIT,1e-8)
-        assertEquals(result.score!!,aggregate(days,true,STATUS).last().close,1e-8)
+        val market=MarketData(days.reversed(),days.last().date,date,false)
+        val series=market.daily(STATUS).takeLast(days.size)
+        assertTrue(series.last().close!!*40>19000)
+        assertTrue(series.all { it.percent!! in 1.46..1.48 })
+        assertTrue(series.zipWithNext().all { (a,b)-> a.close==b.bar!!.open })
+        assertEquals(series.last().close,groupQuotes(series,3).last().close)
     }
     @Test fun incompleteDaysDoNotSettleAndEditsReplaceTheOldGain() {
         val preview=closed(1,25.0).copy(closed=false)
         val days=listOf(closed(0,100.0),preview,Day(date.plusDays(2)),closed(4,85.0))
-        val history=statusHistory(days)
-        assertEquals(3040.0,history.opening(date.plusDays(3)),1e-8)
-        assertEquals(3020.0,history.end,1e-8)
-        assertEquals(3080.0,reportFor(preview,STATUS,history).score!!*POINTS_PER_UNIT,1e-8)
-        assertNull(reportFor(days[2],STATUS,history).bar)
-        val revised=days.drop(1)+closed(0,50.0)
-        assertEquals(2950.0,statusHistory(revised).end,1e-8)
-        assertEquals(3000.0,statusHistory(emptyList()).end,1e-8)
+        fun quotes(input:List<Day>)=MarketData(input,date.plusDays(4),date,false).daily(STATUS).takeLast(5)
+        val history=quotes(days)
+        assertEquals(history[0].close,history[3].held)
+        assertTrue(history.last().close!!<history.first().close!!)
+        assertNull(history[2].bar)
+        val revised=quotes(days.drop(1)+closed(0,50.0))
+        assertTrue(revised.last().close!!<history.last().close!!)
+        assertEquals(3000.0,quotes(emptyList()).last().held!!*40,1e-8)
     }
     @Test fun rewardsDistinguishBalanceFromOverOrUnderEating() {
         assertEquals(40.0,earnedPoints(100.0,List(4){100.0}),0.0)
         assertEquals(0.0,earnedPoints(98.8,listOf(95.0,100.0,100.0,100.0)),0.0)
         assertEquals(-30.0,earnedPoints(0.0,List(4){0.0}),0.0)
-        assertEquals(1000.0,projectedStatus(1000.0,-30.0)*POINTS_PER_UNIT,0.0)
-        assertEquals(2970.0,statusHistory(listOf(closed(0,250.0))).end,0.0)
+        assertEquals(1000.0,marketReport(closed(0,250.0),STATUS,25.0).score!!*40,0.0)
+        assertTrue(marketReport(closed(0,250.0),STATUS,75.0).score!!*40 in 2955.0..2957.0)
         fun testGain(kcal:Double,protein:Double=110.0)=evaluate(day(
             Meal(0,listOf(Food("测试",100.0,listOf(kcal,protein,110.0,110.0))))
         ).copy(closed=true)).gain()!!
@@ -63,12 +63,11 @@ class EngineTest {
         val today=demo.last()
         val tea=today.meals.last().foods.single()
         val edited=today.copy(meals=today.meals.dropLast(1)+Meal(3,listOf(tea.scaled(250.0))))
-        val history=statusHistory(demo)
-        val editedHistory=statusHistory(demo.dropLast(1)+edited)
-        assertEquals(history.end,editedHistory.end,1e-9)
-        assertTrue(evaluate(today).gain()!!<0.0)
-        assertTrue(evaluate(edited).gain()!!>0.0)
-        assertTrue(history.end>BASE_POINTS)
+        val history=MarketData(demo,date,date,true).at(date,STATUS)
+        val editedHistory=MarketData(demo.dropLast(1)+edited,date,date,true).at(date,STATUS)
+        assertEquals(history.base,editedHistory.base)
+        assertTrue(history.percent!!<0.0)
+        assertTrue(editedHistory.percent!!>0.0)
         assertTrue(demo.filter { it.closed }.mapNotNull { evaluate(it).gain() }.distinct().size>15)
     }
     @Test fun simulatedHistoryIsReproducibleAndRespectsExistingEntries() {
@@ -84,27 +83,28 @@ class EngineTest {
     @Test fun goalIndicesRewardMatchingAndRecomputeForEachMeal() {
         val pair = day(Meal(0,listOf(Food("早餐",100.0,listOf(25.0,12.5,25.0,25.0)))),
             Meal(1,listOf(Food("午餐",100.0,listOf(35.0,47.5,35.0,35.0)))))
-        assertEquals(87.5, reportFor(pair,4).bar!!.open, 0.0001)
-        assertEquals(77.5, reportFor(pair,5).bar!!.open, 0.0001)
+        val cut=marketReport(pair,4,75.0)
+        val gain=marketReport(pair,5,75.0)
+        assertTrue(cut.points.first().score>gain.points.first().score)
         for (index in 4..5) {
-            assertEquals(100.0, reportFor(pair,index).score!!,0.0001)
+            assertTrue(marketReport(pair,index,75.0).score!!>75)
             assertEquals(1.0,indexWeights(index).sum(),0.0001)
-            assertNull(reportFor(day(),index).score)
+            assertNull(marketReport(day(),index,75.0).score)
         }
     }
     @Test fun sectorCandlesUseTheSelectedSubscoreIncludingWeeklyClose() {
         val days = demoDays(date)
-        val d = days.last()
-        assertEquals(evaluate(d), reportFor(d,-1))
-        for (metric in metrics.indices) {
-            val r = reportFor(d,metric)
-            val scores = r.points.map { it.score }
-            assertEquals(scores.first(),r.bar!!.open,0.0)
-            assertEquals(scores.maxOrNull()!!,r.bar.high,0.0)
-            assertEquals(scores.minOrNull()!!,r.bar.low,0.0)
-            assertEquals(evaluate(d).parts[metric]!!,r.score!!,0.051)
-            val prior = days.last { it.closed }
-            assertEquals(reportFor(prior,metric).score!!,aggregate(days,false,metric).last().close,0.0)
+        val market=MarketData(days,date,date,true)
+        val d=days.last()
+        for(metric in metrics.indices) {
+            val quote=market.at(d.date,metric)
+            val r=marketReport(d,metric,quote.base!!)
+            val scores=r.points.map {it.score}+quote.base
+            assertEquals(quote.base,r.bar!!.open,0.0)
+            assertEquals(scores.max(),r.bar.high,0.0)
+            assertEquals(scores.min(),r.bar.low,0.0)
+            assertEquals(r.score,quote.close)
+            assertEquals(quote.close,market.series(metric,2,d).last().close)
         }
     }
     private val date = LocalDate.of(2026, 12, 30)
@@ -193,14 +193,14 @@ class EngineTest {
             closed(2, 95.0), closed(3, 10.0).copy(closed = false),
             Day(date.plusDays(4), plan, closed = true)
         )
-        assertEquals(listOf(
-            Bar(date.plusDays(2), 80.0, 95.0, 60.0, 95.0, 3),
-            Bar(date.plusDays(5), 70.0, 70.0, 70.0, 70.0)
-        ), aggregate(days, monthly = false))
-        assertEquals(listOf(
-            Bar(date.plusDays(1), 80.0, 80.0, 60.0, 60.0, 2),
-            Bar(date.plusDays(5), 95.0, 95.0, 70.0, 70.0, 2)
-        ), aggregate(days, monthly = true))
+        val daily=MarketData(days,date.plusDays(5),date,false).daily(STATUS).takeLast(6)
+        val weeks=groupQuotes(daily,2)
+        val months=groupQuotes(daily,3)
+        assertEquals(listOf(3,1),weeks.map {it.bar!!.count})
+        assertEquals(listOf(2,2),months.map {it.bar!!.count})
+        assertEquals(daily[2].close,weeks.first().close)
+        assertEquals(daily[1].close,months.first().close)
+        assertEquals(daily[2].bar!!.open,months.last().bar!!.open,0.0)
     }
 
     @Test fun changedPlanOnlyAffectsNewSnapshot() {

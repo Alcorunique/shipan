@@ -12,22 +12,20 @@ import java.io.InputStream
 import java.net.URI
 import javax.net.ssl.HttpsURLConnection
 
-internal sealed interface MealInput {
+sealed interface MealInput {
     data class Text(val text: String) : MealInput
     data class Photo(val image: Bitmap) : MealInput
 }
 
 /** The editor calls recognizers on an IO dispatcher, after consent for remote requests. */
-internal fun interface MealRecognizer {
+fun interface MealRecognizer {
     fun recognize(input: MealInput): List<Food>
 }
 
 internal object LocalRecognizer : MealRecognizer {
     override fun recognize(input: MealInput): List<Food> = when (input) {
         is MealInput.Text -> parseFoods(input.text)
-        is MealInput.Photo -> parseFoods("一碗米饭、番茄炒蛋").map {
-            it.copy(source = "图片模拟估算 · 份量、用油待核对")
-        }
+        is MealInput.Photo -> error("请先配置图片识别服务")
     }
 }
 
@@ -69,26 +67,14 @@ internal class ServerRecognizer(address: String) : MealRecognizer {
             connection.outputStream.use { it.write(body) }
             check(connection.responseCode in 200..299)
             val json = connection.inputStream.use { it.readBounded(256 * 1024).decodeToString() }
-            val items = JSONObject(json).getJSONArray("foods")
-            require(items.length() in 1..50)
-            List(items.length()) { index ->
-                val row = items.getJSONObject(index)
-                val name = (row.get("name") as String).trim()
-                val grams = row.getDouble("grams")
-                require(name.length in 1..60 && grams in 0.001..100_000.0)
-                val values = listOf("kcal", "protein", "carbs", "fat").map { key ->
-                    if (row.isNull(key)) null else row.getDouble(key).also { require(it in 0.0..1e6) }
-                }
-                val note = (row.opt("uncertainty") as? String)?.trim()?.take(60).orEmpty()
-                Food(name, grams, values, "服务端估算" + if (note.isBlank()) "" else " · ${note}")
-            }
+            return decodeFoods(json,"服务端估算")
         } finally {
             connection.disconnect()
         }
     }
 }
 
-private fun InputStream.readBounded(limit: Int): ByteArray {
+internal fun InputStream.readBounded(limit: Int): ByteArray {
     val bytes = ByteArrayOutputStream()
     val buffer = ByteArray(8192)
     while (true) {
@@ -127,4 +113,20 @@ internal fun readPhoto(resolver: ContentResolver, uri: Uri): Bitmap {
         if (orientation in listOf(2, 4, 5, 7)) postScale(-1f, 1f)
     }
     return Bitmap.createBitmap(image, 0, 0, image.width, image.height, transform, true)
+}
+
+internal fun decodeFoods(json:String,source:String):List<Food> {
+    val items = JSONObject(json).getJSONArray("foods")
+    require(items.length() in 0..50)
+    return List(items.length()) { index ->
+        val row = items.getJSONObject(index)
+        val name = (row.get("name") as String).trim()
+        val grams = row.getDouble("grams")
+        require(name.length in 1..60 && grams in 0.001..100_000.0)
+        val values = listOf("kcal", "protein", "carbs", "fat").map { key ->
+            if (row.isNull(key)) null else row.getDouble(key).also { require(it in 0.0..1e6) }
+        }
+        val note = (row.opt("uncertainty") as? String)?.trim()?.take(60).orEmpty()
+        Food(name, grams, values, source + if (note.isBlank()) "" else " · ${note}")
+    }
 }

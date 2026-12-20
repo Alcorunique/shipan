@@ -22,6 +22,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import android.net.Uri
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import kotlinx.coroutines.*
 
 @Composable fun Profile(vm:MarketModel,go:()->Unit) {
     var dialog by remember { mutableStateOf("") }
@@ -34,16 +36,47 @@ import android.net.Uri
     var url by remember(vm.endpoint) { mutableStateOf(vm.endpoint) }
     val valid=url.isBlank() || runCatching { ServerRecognizer(url) }.isSuccess
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=16.dp)) {
-        PageTitle("我的","食盘  0.2.0")
-        Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(12.dp)).padding(16.dp)) {
-            Text(if(vm.demo) "演示盘" else "个人盘",color=accent,fontWeight=FontWeight.Bold,fontSize=20.sp)
-            Note(if(vm.demo) "这里有 ${vm.days.size} 天模拟记录。切换到个人盘开始记录自己的饮食。" else
-                "记录仅存本机，与演示盘独立。请根据个人情况确认目标区间。",Modifier.padding(vertical=8.dp))
-            Button(onClick={vm.load(!vm.demo);go()},enabled=!vm.busy,shape=RoundedCornerShape(9.dp),modifier=Modifier.fillMaxWidth()) {
-                Text(if(vm.demo) "切换到个人盘" else "切换到演示盘")
-            }
-            if(vm.demo) TextButton(onClick={dialog="重置演示盘"},modifier=Modifier.align(Alignment.CenterHorizontally)) {Text("重置演示数据")}
+        PageTitle("我的","食盘  0.3.1")
+        Head(vm.nickname.ifBlank {"个人资料"},"编辑资料 ›"){dialog="资料"}
+        val identity=listOf(vm.age to " 岁",vm.height to " cm",vm.targetWeight to " kg 目标").filter {it.first.isNotBlank()}
+        Note(identity.joinToString("   "){it.first+it.second}.ifBlank {"设置昵称、年龄、身高和目标体重。仅保存在本机。"})
+        Spacer(Modifier.height(12.dp))
+        Line()
+        Head("当前账本",if(vm.demo) "重置模拟盘" else ""){dialog="重置模拟盘"}
+        Tabs(listOf("个人盘","模拟盘"),vm.book){if(it!=vm.book && !vm.busy){vm.load(it==1);go()}}
+        Note(if(vm.demo) "含一年模拟记录。重置仅替换模拟盘数据。" else "个人盘只统计自己的记录。启动行情与真实餐食分开。",Modifier.padding(vertical=8.dp))
+        Line()
+        Head("DeepSeek",if(vm.connected) "已配置 · 管理 ›" else "配置 API Key ›"){dialog="DeepSeek"}
+        Note("识别文字、餐食照片，生成所选日、周、月或年度复盘。")
+        Spacer(Modifier.height(12.dp))
+        Line()
+        Head("看盘偏好")
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            Text("浅色模式",fontSize=14.sp,modifier=Modifier.weight(1f))
+            Switch(vm.light,{vm.light=it;vm.settings()})
+            Spacer(Modifier.width(24.dp))
+            Text("MACD",fontSize=14.sp,modifier=Modifier.padding(end=10.dp))
+            Switch(vm.showMacd,{vm.showMacd=it;vm.settings()})
         }
+        Note("默认指数",Modifier.padding(vertical=6.dp))
+        Tabs(listOf("状态","减脂","增肌"),headline.indexOf(vm.defaultIndex)){
+            vm.defaultIndex=headline[it];vm.marketIndex=vm.defaultIndex;vm.settings()
+        }
+        Note("默认周期",Modifier.padding(vertical=6.dp))
+        Tabs(periods,vm.defaultPeriod){vm.defaultPeriod=it;vm.settings()}
+        Note("主图样式",Modifier.padding(vertical=6.dp))
+        Tabs(listOf("K 线叠加均线","仅看均线"),if(vm.averageView) 1 else 0){vm.chooseAverage(it==1)}
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+            lengths.forEachIndexed {i,n->
+                val active=vm.maMask and (1 shl i)!=0
+                Text("MA$n",fontSize=14.sp,color=if(active) accent else muted,
+                    modifier=Modifier.clickable {
+                        val mask=vm.maMask xor (1 shl i)
+                        if(mask!=0){vm.maMask=mask;vm.settings()} else vm.toast("至少保留一条均线")
+                    }.padding(vertical=12.dp))
+            }
+        }
+        Line()
         Head("个人计划  ·  ${today.plan.mode}","设置目标 ›"){dialog="计划"}
         metrics.indices.forEach { i->
             Row(Modifier.fillMaxWidth().padding(vertical=6.dp)) {
@@ -53,21 +86,10 @@ import android.net.Uri
         }
         Note(slots.indices.joinToString("   "){"${slots[it]} ${today.plan.ratios[it]}%"},Modifier.padding(vertical=8.dp))
         if(next!=today.plan) Text("明日启用新计划 · ${next.mode}",color=accent,fontSize=13.sp)
-        Note("初始数值为演示参数。指数只衡量计划匹配度。",Modifier.padding(bottom=12.dp))
+        Note("初始数值为模拟参数。指数只衡量计划匹配度。",Modifier.padding(bottom=12.dp))
         Line()
-        Head("看盘偏好")
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            Text("浅色模式",fontSize=14.sp,modifier=Modifier.weight(1f))
-            Switch(vm.light,{vm.light=it;vm.settings()})
-        }
-        Row(Modifier.padding(vertical=8.dp)) {
-            Text("红涨",color=up,fontSize=14.sp,fontWeight=FontWeight.Bold)
-            Note("  更接近目标       ")
-            Text("绿跌",color=down,fontSize=14.sp,fontWeight=FontWeight.Bold)
-            Note("  偏离目标")
-        }
-        Head("AI 识别服务")
-        Note("留空时使用本机词库，照片仅展示固定示例。请填写自己的 HTTPS 识别服务地址，密钥保留在服务端。")
+        Head("备用识别接口")
+        Note("可选。未配置 DeepSeek 时，使用独立 HTTPS 服务识别餐食，不传递 DeepSeek 密钥。")
         OutlinedTextField(url,{url=it},label={Text("HTTPS 接口地址")},isError=!valid,singleLine=true,modifier=Modifier.fillMaxWidth())
         Row(verticalAlignment=Alignment.CenterVertically) {
             Note(when { !valid->"请检查 HTTPS 地址";vm.endpoint.isBlank()->"当前为本地模式";else->"已配置 · 上传前需确认"},Modifier.weight(1f))
@@ -82,13 +104,15 @@ import android.net.Uri
         }
         Spacer(Modifier.height(24.dp))
     }
-    if(dialog=="计划") PlanDialog(next,today.meals.isEmpty(),{dialog=""}, { plan,now ->
+    if(dialog=="资料") IdentityDialog(vm){dialog=""}
+    else if(dialog=="DeepSeek") KeyDialog(vm){dialog=""}
+    else if(dialog=="计划") PlanDialog(next,today.meals.isEmpty(),{dialog=""}, { plan,now ->
         vm.setPlan(plan,if(now) vm.today else tomorrow){dialog="";vm.toast(if(now) "今日生效" else "明日生效")}
     },false) else if(dialog.isNotEmpty()) AlertDialog(onDismissRequest={dialog=""},title={Text(dialog)},text={
-        Text(if(dialog=="重置演示盘") "演示记录将恢复为初始示例。个人盘保持不变。" else
-            "将用所选备份替换当前${if(vm.demo) "演示" else "个人"}盘的全部记录与计划。请先确认已备份。")
+        Text(if(dialog=="重置模拟盘") "模拟记录将恢复为初始示例。个人盘保持不变。" else
+            "将用所选备份替换当前${if(vm.demo) "模拟" else "个人"}盘的全部记录与计划。请先确认已备份。")
     },confirmButton={TextButton(onClick={
-        if(dialog=="重置演示盘") vm.load(true,true) else uri?.let(vm::restore)
+        if(dialog=="重置模拟盘") vm.load(true,true) else uri?.let(vm::restore)
         dialog=""
     }){Text("确认替换")}},dismissButton={TextButton(onClick={dialog=""}){Text("取消")}})
 }
@@ -133,5 +157,64 @@ import android.net.Uri
         }
     },confirmButton={TextButton(enabled=valid,onClick={
         save(Plan(mode,nums.take(4),nums.drop(4),ratios),now)
-    }){Text(if(first) "确认并开始" else if(now) "今日生效" else "明日生效")}},dismissButton={TextButton(onClick=dismiss){Text(if(first) "返回演示盘" else "取消")}})
+    }){Text(if(first) "确认并开始" else if(now) "今日生效" else "明日生效")}},dismissButton={TextButton(onClick=dismiss){Text(if(first) "返回模拟盘" else "取消")}})
+}
+
+@Composable private fun IdentityDialog(vm:MarketModel,close:()->Unit) {
+    var fields by remember {mutableStateOf(listOf(vm.nickname,vm.age,vm.height,vm.targetWeight))}
+    val valid= (fields[1].isEmpty() || (fields[1].toIntOrNull()?:0) in 1..130) &&
+        (fields[2].isEmpty() || (fields[2].toDoubleOrNull()?:0.0) in 20.0..300.0) &&
+        (fields[3].isEmpty() || (fields[3].toDoubleOrNull()?:0.0) in 0.1..1500.0)
+    AlertDialog(onDismissRequest=close,title={Text("个人资料")},text={
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            listOf("昵称","年龄（岁）","身高（cm）","目标体重（kg）").forEachIndexed {i,name->
+                OutlinedTextField(fields[i],{v->fields=fields.toMutableList().apply {set(i,v.take(if(i==0) 20 else 6))}},
+                    label={Text(name)},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=when(i) {
+                        0->KeyboardType.Text;1->KeyboardType.Number;else->KeyboardType.Decimal}))
+            }
+            Note(if(valid) "均为选填，不会自动修改饮食计划。每日体重在「行情」记录。" else "请核对年龄、身高和目标体重。")
+        }
+    },confirmButton={TextButton(enabled=valid,onClick={
+        vm.nickname=fields[0].trim();vm.age=fields[1];vm.height=fields[2];vm.targetWeight=fields[3]
+        vm.settings();close()
+    }){Text("保存")}},dismissButton={TextButton(onClick=close){Text("取消")}})
+}
+
+@Composable private fun KeyDialog(vm:MarketModel,close:()->Unit) {
+    var token by remember {mutableStateOf("")}
+    var status by remember {mutableStateOf("")}
+    var pending by remember {mutableStateOf(false)}
+    val scope=rememberCoroutineScope()
+    fun submit(test:Boolean,remove:Boolean=false) {
+        pending=true
+        status=""
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    if(test) vm.ai.test() else vm.ai.save(if(remove) "" else token.trim())
+                }
+                vm.connected=vm.ai.configured()
+                token=""
+                status=when {test->"连接成功";remove->"已移除密钥";else->"已加密保存，可测试连接"}
+            } catch(e:Exception) {
+                status=if(test) aiError(e) else "保存失败，请检查密钥格式或系统安全设置。"
+            } finally {pending=false}
+        }
+    }
+    AlertDialog(onDismissRequest={if(!pending) close()},title={Text("DeepSeek API")},text={
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text("api.deepseek.com  ·  deepseek-flash",fontSize=14.sp)
+            Note("密钥保存在本机，使用 Android Keystore 加密，不随账本导出。识别和复盘需确认发送，接口可能计费。",Modifier.padding(vertical=10.dp))
+            OutlinedTextField(token,{token=it.take(512)},label={Text(if(vm.connected) "更换 Key（已配置）" else "API Key")},
+                singleLine=true,visualTransformation=PasswordVisualTransformation(),enabled=!pending,
+                keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password))
+            if(vm.connected) Row {
+                TextButton(enabled=!pending && token.isBlank(),onClick={submit(true)}){Text("测试连接")}
+                TextButton(enabled=!pending,onClick={submit(false,true)}){Text("移除密钥")}
+            }
+            if(pending) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Note(status)
+        }
+    },confirmButton={TextButton(enabled=!pending && token.isNotBlank(),onClick={submit(false)}){Text("保存")}},
+        dismissButton={TextButton(enabled=!pending,onClick=close){Text("关闭")}})
 }

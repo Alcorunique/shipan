@@ -20,15 +20,19 @@ import kotlin.math.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import java.time.YearMonth
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.text.style.TextAlign
+import kotlinx.coroutines.*
 
-@Composable fun Quotes(vm:MarketModel,index:Int,select:(Int)->Unit) {
+@Composable fun Quotes(vm:MarketModel,index:Int,select:(Int)->Unit,open:(Int)->Unit) {
     var span by rememberSaveable { mutableIntStateOf(1) }
     var weight by remember { mutableStateOf(false) }
     var food by remember { mutableStateOf<Food?>(null) }
     var search by rememberSaveable { mutableStateOf("") }
     val d=vm.day(vm.today)
     val labels=metrics+"体重"
-    val length=listOf(7,30,90)[span]
+    val length=listOf(7,30,90,365)[span]
     val history=remember(vm.days,vm.today,length) {
         val byDate=vm.days.associateBy { it.date }
         List(length){byDate[vm.today.minusDays((length-it-1).toLong())]}
@@ -39,8 +43,9 @@ import java.time.YearMonth
     val values=series.map { it[index] }
     val p=d.plan
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=16.dp)) {
-        PageTitle("指标行情",if(vm.demo) "演示盘 · 截至今天" else "个人盘 · 截至今天")
-        Tabs(listOf("近 7 日","近 30 日","近 90 日"),span){span=it}
+        MarketList(vm,open)
+        Head("指标走势","记录体重"){weight=true}
+        Tabs(listOf("近 7 日","近 30 日","近 90 日","近一年"),span){span=it}
         Head(labels[index]+"  ·  "+unitOf(index),if(index==4) "记录体重" else ""){weight=true}
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
             listOf("今天" to values.last(),"区间均值" to values.filterNotNull().ifEmpty { null }?.average(),
@@ -77,12 +82,13 @@ import java.time.YearMonth
         }
         Head("食物档案")
         OutlinedTextField(search,{search=it},label={Text("搜索食物或历史记录")},singleLine=true,modifier=Modifier.fillMaxWidth())
-        val all=vm.days.flatMap { it.meals }.flatMap { it.foods }
+        val all=remember(vm.days){vm.days.flatMap { it.meals }.flatMap { it.foods }}
+        val frequency=remember(all){all.groupingBy {it.name}.eachCount()}
         (catalog+all.asReversed()).distinctBy { it.name }.filter { it.name.contains(search.trim()) }
-            .sortedByDescending { item -> all.count { it.name==item.name } }.take(if(search.isEmpty()) 6 else 40).forEach { f->
+            .sortedByDescending { item -> frequency[item.name]?:0 }.take(if(search.isEmpty()) 6 else 40).forEach { f->
                 Row(Modifier.fillMaxWidth().clickable { food=f }.padding(vertical=14.dp)) {
                     Text(f.name,modifier=Modifier.weight(1f),fontSize=14.sp)
-                    Note("累计记录 ${all.count { it.name==f.name }} 次  ›")
+                    Note("累计记录 ${frequency[f.name]?:0} 次  ›")
                 }
                 Line()
             }
@@ -125,9 +131,10 @@ import java.time.YearMonth
         else->d.date.withDayOfYear(1)
     }
     val end=when(period){0->start.plusDays(6);1->month.atEndOfMonth();else->start.plusYears(1).minusDays(1)}
-    val scores=vm.days.filter { it.closed && it.date in start..end }.mapNotNull { evaluate(it).score }
+    val records=remember(vm.days,start,end) {vm.days.filter { it.closed && it.date in start..end }}
+    val scores=records.mapNotNull { vm.market.at(it.date,STATUS).close }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=16.dp)) {
-        PageTitle("收盘复盘",if(vm.demo) "演示盘" else "个人盘")
+        PageTitle("收盘复盘",if(vm.demo) "模拟盘" else "个人盘")
         Tabs(listOf("周报","月报","年报"),period){period=it}
         fun shift(n:Long)=when(period){0->d.date.plusWeeks(n);1->d.date.plusMonths(n);else->d.date.plusYears(n)}
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
@@ -137,7 +144,7 @@ import java.time.YearMonth
         }
         val mean=if(scores.isEmpty()) "—" else scores.average().price()
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-            listOf("已收盘" to (scores.size.toString()+" 天"), "综合均值" to mean, "最高" to scores.maxOrNull().price(), "最低" to scores.minOrNull().price()).forEach { (label,v) ->
+            listOf("已收盘" to (scores.size.toString()+" 天"), "状态均值" to mean, "最高" to scores.maxOrNull().price(), "最低" to scores.minOrNull().price()).forEach { (label,v) ->
                 Column { Note(label); Text(v,fontSize=14.sp,fontWeight=FontWeight.Medium) }
             }
         }
@@ -145,16 +152,16 @@ import java.time.YearMonth
         val first=start.minusDays((start.dayOfWeek.value-1).toLong())
         val weekCount=((end.toEpochDay()-first.toEpochDay())/7+1).toInt()
         val annual=period==2
-        val settled=remember(vm.days){statusHistory(vm.days)}
+        val settled=vm.market
         @Composable fun cell(date:LocalDate,modifier:Modifier) {
             val e=byDate[date]
-            val score=e?.takeIf { it.closed }?.let { evaluate(it).score }
-            val gain=if(score==null) null else reportFor(e,STATUS,settled).score?.let {it*POINTS_PER_UNIT-settled.opening(date)}
+            val score=if(e?.closed==true) settled.at(date,STATUS).close else null
+            val gain=if(score==null) null else settled.at(date,STATUS).delta?.times(POINTS_PER_UNIT)
             val mapColor=tint(gain)
             val active=date in start..minOf(vm.today,end)
             val chosen=d.date==date
             val shape=RoundedCornerShape(if(annual) 2.dp else 6.dp)
-            val bg=if(gain==null) Color.Transparent else mapColor.copy(alpha=.16f+.78f*(abs(gain)/40).toFloat().coerceIn(0f,1f))
+            val bg=if(gain==null) Color.Transparent else mapColor.copy(alpha=.16f+.78f*(abs(gain)/18).toFloat().coerceIn(0f,1f))
             Box(modifier.padding(if(annual) 1.dp else 2.dp).clip(shape)
                 .background(if(active) bg else Color.Transparent)
                 .border(if(chosen) 2.dp else 0.6.dp,when {chosen->accent;active->grid;else->Color.Transparent},shape)
@@ -180,12 +187,14 @@ import java.time.YearMonth
         Note("状态红涨绿跌，灰色持平  ·  小圆点未收盘  ·  空格未记",Modifier.padding(vertical=9.dp))
         Line()
         Head(d.date.toString()+"  "+if(d.closed) "收盘" else "盘中","回看大盘 ›",go)
-        Text("综合 "+r.score.price()+" 点",color=ink,fontSize=21.sp,fontWeight=FontWeight.Bold)
-        val status=reportFor(d,STATUS,settled)
-        val delta=status.score?.minus(settled.opening(d.date)/POINTS_PER_UNIT)
-        Text("个人状态  "+(status.score?:settled.opening(d.date)/POINTS_PER_UNIT).price()+"   "+
-            (if(!d.closed && delta!=null) "预计 " else "")+delta.pointDelta(),color=tint(delta?.times(POINTS_PER_UNIT)),
-            fontSize=15.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(top=5.dp))
+        val status=settled.at(d.date,STATUS)
+        if(!status.sample || vm.demo) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text("个人状态  "+status.close.price(),fontSize=20.sp,fontWeight=FontWeight.SemiBold)
+                Text("    "+status.delta.pointDelta()+"  "+status.percent.pctText(),color=tint(status.delta),fontSize=14.sp)
+            }
+        } else Note("模拟行情不计入个人复盘")
+        Analysis(vm,d,records,period,start,minOf(end,vm.today))
         if(r.score!=null) {
             val best=r.parts.indices.maxBy { r.parts[it]!! }
             val worst=r.parts.indices.minBy { r.parts[it]!! }
@@ -201,9 +210,143 @@ import java.time.YearMonth
                 Note("本地规则分析 · ${if(d.closed) "全天目标" else "阶段目标"}")
                 lines.forEachIndexed { i,s->Text("0${i+1}    $s",fontSize=14.sp,lineHeight=20.sp,modifier=Modifier.padding(top=9.dp)) }
             }
-            Note(r.points.joinToString("  →  "){slots[it.slot]+" "+it.score.price()})
+            Note(r.points.joinToString("  →  "){slots[it.slot]+" "+it.score.fmt()+" 分"})
         } else Note("记录并核对餐次后，这里会显示分项分析和用餐建议。")
         MealList(vm,d,edit)
         Spacer(Modifier.height(16.dp))
+    }
+}
+@Composable fun MarketList(vm:MarketModel,open:(Int)->Unit) {
+    var sort by rememberSaveable {mutableIntStateOf(0)}
+    var group by rememberSaveable {mutableIntStateOf(0)}
+    val market=vm.market
+    val list=when(group) {
+        1 -> headline
+        2 -> metrics.indices.toList()
+        else -> indices
+    }
+    val entries=list.map {it to market.at(vm.today,it)}
+    val rows=when(sort) {
+        1 -> entries.sortedByDescending {it.second.percent}
+        2 -> entries.sortedBy {it.second.percent}
+        else -> entries
+    }
+    PageTitle("行情", (if(vm.demo) "模拟盘" else "个人盘")+"   "+vm.today)
+    Row(Modifier.fillMaxWidth().height(40.dp),verticalAlignment=Alignment.CenterVertically) {
+        listOf("全部","主题指数","营养板块").forEachIndexed {i,label->
+            Text(label,color=if(group==i) ink else muted,fontWeight=if(group==i) FontWeight.Bold else FontWeight.Normal,
+                fontSize=16.sp,modifier=Modifier.clickable {group=i}.padding(end=20.dp))
+        }
+    }
+    Line()
+    Row(Modifier.fillMaxWidth().padding(vertical=9.dp),verticalAlignment=Alignment.CenterVertically) {
+        Note("指数名称",Modifier.weight(1f))
+        Note("近 20 日",Modifier.width(62.dp))
+        Text("最新点位",fontSize=12.sp,color=muted,textAlign=TextAlign.End,modifier=Modifier.width(71.dp))
+        Text(listOf("涨幅 ⇅","涨幅 ↓","涨幅 ↑")[sort],fontSize=12.sp,color=if(sort==0) muted else accent,
+            textAlign=TextAlign.End,modifier=Modifier.width(79.dp).clickable {sort=(sort+1)%3})
+    }
+    rows.forEach { (metric,q)->
+        val c=tint(q.delta?.times(POINTS_PER_UNIT))
+        val data=market.daily(metric).takeLast(20)
+        val red=up
+        val green=down
+        val neutral=muted
+        Line()
+        Row(Modifier.fillMaxWidth().height(58.dp).clickable {open(metric)},verticalAlignment=Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(indexTitle(metric).removeSuffix("指数"),fontSize=16.sp,fontWeight=FontWeight.Medium,maxLines=1)
+                Note("SP  "+(1001+indices.indexOf(metric)))
+            }
+            Canvas(Modifier.width(62.dp).height(30.dp)) {
+                val high=data.maxOf {it.bar?.high?:it.held?:0.0}
+                val low=data.minOf {it.bar?.low?:it.held?:0.0}
+                fun y(v:Double)=size.height*((high-v)/max(.001,high-low)).toFloat()
+                val step=size.width/data.size
+                data.forEachIndexed {i,m->
+                    val x=step*(i+.5f)
+                    val b=m.bar
+                    val color=when {b==null || b.close==b.open->neutral;b.close>b.open->red;else->green}
+                    if(b!=null) {
+                        drawLine(color,Offset(x,y(b.high)),Offset(x,y(b.low)),1f)
+                        drawRect(color,Offset(x-step*.34f,y(max(b.open,b.close))),Size(step*.68f,max(1f,abs(y(b.open)-y(b.close)))))
+                    } else m.held?.let {drawLine(neutral,Offset(x-step*.4f,y(it)),Offset(x+step*.4f,y(it)),2f)}
+                }
+            }
+            Column(Modifier.width(71.dp),horizontalAlignment=Alignment.End) {
+                Text(q.close.price(),color=c,fontSize=15.sp,fontWeight=FontWeight.Medium)
+                Text(q.delta.pointDelta(),color=c,fontSize=12.sp)
+            }
+            Spacer(Modifier.width(9.dp))
+            Box(Modifier.width(70.dp).height(32.dp).background(c.copy(.18f),RoundedCornerShape(3.dp)),contentAlignment=Alignment.Center) {
+                Text(q.percent.pctText(),fontWeight=FontWeight.SemiBold,fontSize=15.sp,color=c)
+            }
+        }
+    }
+    Line()
+    Note("较前收涨跌   ·   点击指数看 K 线   ·   启动前为模拟走势",Modifier.padding(vertical=10.dp))
+}
+
+internal fun reviewSummary(days:List<Day>,label:String,question:String):String {
+    val reports=days.map {it to evaluate(it)}
+    return buildString {
+        appendLine("$label，共 ${days.size} 天。$question")
+        appendLine("目标模式 "+days.groupingBy {it.plan.mode}.eachCount().entries.joinToString("、"){"${it.key} ${it.value} 天"})
+        for(i in metrics.indices) {
+            val valid=reports.filter {it.second.totals[i]!=null && it.second.fraction>0}
+            val low=valid.count {(d,r)->r.totals[i]!!<d.plan.low[i]*r.fraction}
+            val high=valid.count {(d,r)->r.totals[i]!!>d.plan.high[i]*r.fraction}
+            val mean=valid.takeIf {it.isNotEmpty()}?.map {it.second.totals[i]!!}?.average()
+            appendLine("${metrics[i]}均值 ${mean.fmt()} ${unitOf(i)}，有效${valid.size}天，低于计划${low}天，高于计划${high}天。")
+        }
+        slots.indices.forEach {i->
+            val meals=days.flatMap {it.meals}.filter {it.slot==i && !it.skipped}
+            val kcal=meals.filter {m->m.foods.all {it.values[0]!=null}}.map {m->m.foods.sumOf {it.values[0]!!}}
+            if(kcal.isNotEmpty()) appendLine("${slots[i]}记录${kcal.size}次，平均${kcal.average().fmt(0)}千卡。")
+        }
+    }
+}
+
+@Composable fun Analysis(vm:MarketModel,d:Day,records:List<Day>,period:Int,start:LocalDate,end:LocalDate) {
+    val range=listOf("本周","本月","本年")[period]
+    var mode by rememberSaveable {mutableIntStateOf(1)}
+    var topic by rememberSaveable {mutableIntStateOf(0)}
+    val sample=if(mode==0) listOf(d).filter {it.meals.isNotEmpty()} else records
+    val title=if(mode==0) d.date.toString()+if(d.closed) " 已收盘" else " 未收盘，仅按阶段目标分析" else "$start 至 $end 已收盘记录"
+    val question=listOf("找出最影响达标的因素。","重点分析蛋白质与其他营养的匹配。","分析三餐和加餐的热量分布。")[topic]
+    val data=remember(sample,title,question) {reviewSummary(sample,title,question)}
+    key(data,vm.book) {
+        val scope=rememberCoroutineScope()
+        var answer by remember {mutableStateOf("")}
+        var confirm by remember {mutableStateOf(false)}
+        var loading by remember {mutableStateOf(false)}
+        Head("DeepSeek 复盘",if(vm.connected) "查看摘要 ›" else ""){confirm=true}
+        Tabs(listOf("所选日",range),mode){mode=it}
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+            listOf("达标分析","营养结构","餐次分布").forEachIndexed {i,text->
+                Text(text,fontSize=14.sp,color=if(i==topic) accent else muted,modifier=Modifier.clickable {topic=i}.padding(vertical=12.dp))
+            }
+        }
+        Note(if(sample.isEmpty()) "暂无可分析的记录，周期复盘仅统计已收盘日。" else if(!vm.connected) "请在「我的」配置 DeepSeek Key，下方仍可查看本地分析。" else "$title · ${sample.size} 天")
+        if(loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if(answer.isNotEmpty()) Text(answer,fontSize=14.sp,lineHeight=22.sp,modifier=Modifier.padding(vertical=9.dp))
+        OutlinedButton(onClick={confirm=true},enabled=vm.connected && !loading && sample.isNotEmpty(),modifier=Modifier.fillMaxWidth()) {
+            Text(if(loading) "正在分析…" else if(answer.isEmpty()) "生成复盘" else "重新分析")
+        }
+        if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("发送到 DeepSeek？")},text={
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Note("仅发送以下汇总，会消耗 API 额度。分析供参考。")
+                Text(data,fontSize=14.sp,modifier=Modifier.padding(top=10.dp))
+            }
+        },confirmButton={TextButton(enabled=sample.isNotEmpty() && vm.connected && !loading,onClick={
+            confirm=false
+            loading=true
+            scope.launch {
+                try {answer=withContext(Dispatchers.IO){vm.ai.review(data)}}
+                catch(e:CancellationException){throw e}
+                catch(e:Exception){answer=aiError(e)}
+                finally {loading=false}
+            }
+        }){Text("确认分析")}},dismissButton={TextButton(onClick={confirm=false}){Text("取消")}})
     }
 }

@@ -65,11 +65,11 @@ fun Double?.pointDelta()=this?.let { (if(it>0) "+" else "")+it.price() } ?: "—
 fun Double?.pctText()=this?.let { (if(it>0) "+" else "")+it.fmt(2)+"%" } ?: "—"
 val terminalRed=Color(0xffe63331)
 fun unitOf(i:Int)=when(i){0->"kcal";4->"kg";else->"g"}
-@Composable fun tint(d:Double?)=when {d==null || abs(d)<0.05 -> muted; d>0->up;else->down}
+@Composable fun tint(d:Double?)=when {d==null || abs(d)<0.0001 -> muted; d>0->up;else->down}
 
 @Composable private fun FoodTheme(vm:MarketModel,content:@Composable ()->Unit) {
-    val red=if(vm.light) Color(0xffe02a28) else Color(0xffff5456)
-    val green=if(vm.light) Color(0xff00964c) else Color(0xff17cb8e)
+    val red=if(vm.light) Color(0xffe02a28) else Color(0xffff5047)
+    val green=if(vm.light) Color(0xff00964c) else Color(0xff30b554)
     val scheme=if(vm.light) lightColorScheme(
         primary=Color(0xffdf2827),background=Color.White,surface=Color.White,
         onSurface=Color(0xff1a1a1a),onSurfaceVariant=Color(0xff686b70),
@@ -78,10 +78,10 @@ fun unitOf(i:Int)=when(i){0->"kcal";4->"kg";else->"g"}
         secondaryContainer=Color(0xffffedeb),onSecondaryContainer=Color(0xffbc1f21)
     ) else darkColorScheme(
         primary=Color(0xffff6461),onPrimary=Color(0xff1a1112),
-        background=Color(0xff101216),surface=Color(0xff16191f),onSurface=Color(0xfff3f4f7),
-        onSurfaceVariant=Color(0xff99a3b4),surfaceVariant=Color(0xff1b1f27),
-        outlineVariant=Color(0xff2a303b),outline=Color(0xff687180),
-        surfaceContainerHigh=Color(0xff20252d),surfaceContainerHighest=Color(0xff262c36))
+        background=Color(0xff111111),surface=Color(0xff1e1e1e),onSurface=Color(0xfff3f4f7),
+        onSurfaceVariant=Color(0xffa4a4a4),surfaceVariant=Color(0xff212121),
+        outlineVariant=Color(0xff303030),outline=Color(0xff687180),
+        surfaceContainerHigh=Color(0xff212121),surfaceContainerHighest=Color(0xff292929))
     MaterialTheme(colorScheme=scheme.copy(secondary=red,
         tertiary=green),content=content)
 }
@@ -177,7 +177,7 @@ fun unitOf(i:Int)=when(i){0->"kcal";4->"kg";else->"g"}
                 val d=vm.day(LocalDate.parse(date))
                 BackHandler { if(!vm.busy) edit=-2 }
                 val idea=if(edit==4) nextIdea(d,vm.days) else null
-                Editor(d,vm.days,idea?.slot ?: edit.takeIf { it in 0..3 },vm.endpoint,idea,{ meal ->
+                Editor(d,vm.days,idea?.slot ?: edit.takeIf { it in 0..3 },vm,idea,{ meal ->
                     val old=d.meals.indexOfFirst { it.slot==meal.slot }
                     val meals=d.meals.toMutableList().apply { if(old<0) add(meal) else set(old,meal) }
                     vm.save(d.copy(meals=meals)) {
@@ -193,7 +193,7 @@ fun unitOf(i:Int)=when(i){0->"kcal";4->"kg";else->"g"}
                     Box(Modifier.weight(1f)) {
                         when(tab) {
                             0 -> Dashboard(vm,::open,{metric=it;tab=1},{tab=4})
-                            1 -> Quotes(vm,metric,{metric=it})
+                            1 -> Quotes(vm,metric,{metric=it}) {vm.marketIndex=it;vm.selected=vm.today;tab=0}
                             3 -> Review(vm,{tab=0},::open)
                             4 -> Profile(vm,{tab=0})
                         }

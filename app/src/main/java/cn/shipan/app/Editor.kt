@@ -107,12 +107,14 @@ private val draftSaver = Saver<List<Meal>, String>(
 private enum class Sheet { Manual, Catalog, Reuse, Delete, Skip, Photo, SendText }
 
 @Composable
-fun Editor(day: Day, history: List<Day>, initialSlot: Int?, endpoint: String, idea: Meal?,
+fun Editor(day: Day, history: List<Day>, initialSlot: Int?, vm: MarketModel, idea: Meal?,
            onSave: (Meal) -> Unit, onDelete: (Int) -> Unit, onBack: () -> Unit) {
     val focus = LocalFocusManager.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val remote = remember(endpoint) { runCatching { ServerRecognizer(endpoint) }.getOrNull() }
+    val custom=remember(vm.endpoint) {runCatching {ServerRecognizer(vm.endpoint)}.getOrNull()}
+    val remote:MealRecognizer?=if(vm.connected) vm.ai else custom
+    val host=if(vm.connected) "DeepSeek（api.deepseek.com）" else custom?.host.orEmpty()
     var slot by rememberSaveable(day.date, initialSlot) {
         val hour = LocalTime.now().hour
         val current = when {
@@ -139,7 +141,7 @@ fun Editor(day: Day, history: List<Day>, initialSlot: Int?, endpoint: String, id
         List(2) { candidate -> preview(day, drafts[slot * 2 + candidate]) }
     }
     val after = forecasts[side]
-    val opening = remember(history,day.date) { statusHistory(history).opening(day.date) }
+    val opening=vm.market.editOpen(day.date,STATUS)
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var editing by remember { mutableIntStateOf(-1) }
     var question by remember { mutableIntStateOf(-1) }
@@ -193,13 +195,11 @@ fun Editor(day: Day, history: List<Day>, initialSlot: Int?, endpoint: String, id
                         input = ""
                         message = "原文「${request.text}」\n已加入 ${items.size} 项，请对照原文补上未识别的食物。"
                     } else photo = null
-                    if (request is MealInput.Photo && service === LocalRecognizer)
-                        message = "已加入固定演示餐，未分析图片。请按实际食物修改。"
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                message = "识别失败，已保留输入。可重试或手填。"
+            } catch (e: Exception) {
+                message = aiError(e)+" 已保留输入，可重试或手填。"
             } finally {
                 busy = false
             }
@@ -259,7 +259,7 @@ fun Editor(day: Day, history: List<Day>, initialSlot: Int?, endpoint: String, id
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = onBack) { Text("取消", color = muted) }
-            Text(if (sim) "模拟盘" else if (original != null) "编辑餐食" else "记一餐",
+            Text(if (sim) "试算对比" else if (original != null) "编辑餐食" else "记一餐",
                 color = ink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
             TextButton(enabled = !busy, onClick = {
                 if (sim) side = 0
@@ -307,11 +307,12 @@ fun Editor(day: Day, history: List<Day>, initialSlot: Int?, endpoint: String, id
                         Spacer(Modifier.weight(1f))
                         if (remote != null) {
                             TextButton(enabled = !busy && input.isNotBlank(),
-                                onClick = { sheet = Sheet.SendText }) { Text("在线识别") }
+                                onClick = { sheet = Sheet.SendText }) { Text(if(vm.connected) "DeepSeek 识别" else "在线识别") }
                         }
                         FilledTonalButton(enabled = !busy && input.isNotBlank(),
                             onClick = { recognize(MealInput.Text(input), LocalRecognizer) }) { Text("本机识别") }
                     }
+                    if(remote==null) Hint("在「我的」填写 DeepSeek Key，即可识别文字和照片。")
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (message.isNotEmpty()) Hint(message)
                     if (photo != null) TextButton(onClick = { sheet = Sheet.Photo }, enabled = !busy) {
@@ -363,10 +364,10 @@ fun Editor(day: Day, history: List<Day>, initialSlot: Int?, endpoint: String, id
         Row(Modifier.fillMaxWidth().background(panel).padding(16.dp, 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                val delta = after?.gain()?.let { projectedStatus(opening,it) - opening/POINTS_PER_UNIT }
+                val delta = after?.project(opening,STATUS)?.minus(opening)
                 Text("状态预计 " + delta.pointDelta() + " 点",color=tint(delta?.times(POINTS_PER_UNIT)),fontSize=13.sp)
-                Hint(if (sim) "方案 "+(if (side==0) "A" else "B")+" · 综合指数" else "综合指数")
-                NumberCell("${points(before.score)} → ${points(after?.score)}")
+                Hint(if (sim) "方案 "+(if (side==0) "A" else "B")+" · 个人状态" else "个人状态")
+                NumberCell("${points(before.project(opening,STATUS)?:opening)} → ${points(after?.project(opening,STATUS))}")
             }
             Button(enabled = !busy && draft.ready(), shape = corner, onClick = { onSave(draft) }) {
                 Text(when {
@@ -392,23 +393,23 @@ fun Editor(day: Day, history: List<Day>, initialSlot: Int?, endpoint: String, id
         Sheet.Skip -> Confirm("跳过${slots[slot]}？", "将清空本餐草稿并预览零摄入。确认跳过后才会保存。",
             "预览跳过", close) { update(Meal(slot, emptyList(), skipped = true)); close() }
         Sheet.SendText -> if (remote != null) {
-            Confirm("发送这段文字？", "仅将上方文字发送到 ${remote.host}，用于拆分食物和估算营养。请勿填写个人信息。",
+            Confirm("发送这段文字？", "仅将上方文字发送到 $host，用于拆分食物和估算营养。请勿填写个人信息。",
                 "同意并识别", close) { recognize(MealInput.Text(input), remote) }
         }
         Sheet.Photo -> photo?.let { image ->
             AlertDialog(onDismissRequest = close,
-                title = { Text(if (remote != null) "识别这张照片？" else "图片识别 · 模拟") },
+                title = { Text(if (remote != null) "识别这张照片？" else "尚未设置图片识别") },
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Image(image.asImageBitmap(), "待识别餐食", Modifier.fillMaxWidth().height(150.dp).clip(corner),
                             contentScale = ContentScale.Fit)
-                        Text(if (remote != null) "将照片发送到 ${remote.host}，用于识别食物并估算份量与营养。请确认画面内没有隐私信息。"
-                            else "未连接识别服务，不会上传或分析照片。模拟会加入米饭和番茄炒蛋，请按实际情况修改。")
+                        Text(if (remote != null) "将照片发送到 $host，用于识别食物并估算份量与营养。请确认画面内没有隐私信息。"
+                            else "请在「我的」中配置 DeepSeek 或图片接口。照片不会上传。")
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { recognize(MealInput.Photo(image), remote ?: LocalRecognizer) }) {
-                        Text(if (remote != null) "同意上传并识别" else "加入模拟示例")
+                    TextButton(onClick = { if(remote!=null) recognize(MealInput.Photo(image),remote) else close() }) {
+                        Text(if (remote != null) "同意上传并识别" else "知道了")
                     }
                 },
                 dismissButton = { TextButton(onClick = { photo = null; close() }) { Text("取消") } })
@@ -536,19 +537,18 @@ private fun Forecast(plan: Plan, opening: Double, before: Report, options: List<
         Row {
             Text("个人状态",Modifier.weight(1.12f),color=ink,fontSize=12.sp)
             reports.forEach { result ->
-                val delta=result?.gain()
-                val value=delta?.let { projectedStatus(opening,it) }
+                val value=result?.project(opening,STATUS)
+                val delta=value?.minus(opening)
                 Text(value.price(),Modifier.weight(1f),color=tint(delta),fontSize=13.sp,textAlign=TextAlign.End)
             }
         }
-        for (metric in -1..3) {
+        for (metric in metrics.indices) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (metric < 0) "综合指数" else metrics[metric] + " " + unitAt(metric),
+                Text(metrics[metric] + " " + unitAt(metric),
                     Modifier.weight(1.12f), color = ink, fontSize = 12.sp)
                 reports.forEachIndexed { j, r ->
                     val value = when {
                         r == null -> "—"
-                        metric < 0 -> points(r.score)
                         else -> amount(r.totals[metric])
                     }
                     Text(value, Modifier.weight(1f), color = if (j == selected + 1) accent else ink,

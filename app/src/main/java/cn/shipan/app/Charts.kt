@@ -56,71 +56,14 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.*
 
-private data class Quote(
-    val date: LocalDate,
-    val bar: Bar?,
-    val kcal: Double?,
-    val ma7: Average? = null,
-    val ma30: Average? = null,
-    val slot: Int? = null,
-    val held: Double? = null
-)
-
-private fun LocalDate.bucket(period: Int) = when (period) {
-    2 -> minusDays(dayOfWeek.value - 1L)
-    3 -> withDayOfMonth(1)
-    else -> this
-}
-
-private fun intraday(day: Day, metric: Int, status: StatusHistory?): List<Quote> = reportFor(day, metric, status).points.map { point ->
-    val meal = day.meals.first { it.slot == point.slot }
-    val kcal = meal.foods.map { it.values[0] }.takeIf { null !in it }?.filterNotNull()?.sum()
-    val value = point.score
-    Quote(day.date, Bar(day.date, value, value, value, value), kcal, slot = point.slot)
-}
-
-// Keep a slot for every calendar period, including days without an entry.
-private fun history(days: List<Day>, period: Int, metric: Int): List<Quote> {
-    if (days.isEmpty()) return emptyList()
-    val status = if (metric == STATUS) statusHistory(days) else null
-    val reports = days.associate { it.date to reportFor(it, metric, status) }
-    val closes = days.filter { it.closed && reports[it.date]?.bar != null }
-    if (period == 1) {
-        val start = days.first().date
-        val dates = (0L..ChronoUnit.DAYS.between(start, days.last().date)).map { start.plusDays(it) }
-        val settled = closes.associate { it.date to reports.getValue(it.date).bar!!.close }
-        val samples = dates.map { settled[it] }
-        val ma7 = movingAverage(samples, 7)
-        val ma30 = movingAverage(samples, 30)
-        val held = carryForward(samples)
-        return dates.mapIndexed { i, date ->
-            val r = reports[date]
-            Quote(date, r?.bar, r?.totals?.firstOrNull(), ma7[i], ma30[i],
-                held = if (r?.bar == null) held[i] else null)
-        }
-    }
-    val grouped = aggregate(days, period == 3, metric).associateBy { it.date.bucket(period) }
-    val totals = closes.groupBy { it.date.bucket(period) }
-    val start = days.first().date.bucket(period)
-    val end = days.last().date.bucket(period)
-    var last: Double? = null
-    return generateSequence(start) { if (period == 3) it.plusMonths(1) else it.plusWeeks(1) }
-        .takeWhile { it <= end }.map { key ->
-            val bar = grouped[key]
-            val kcal = totals[key]?.map { reports.getValue(it.date).totals[0] }
-                ?.takeIf { null !in it }?.filterNotNull()?.sum()
-            if (bar != null) last = bar.close
-            Quote(bar?.date ?: key, bar, kcal, held = if (bar == null) last else null)
-        }.toList()
-}
-
 private class TouchActions(
     val select: (Float) -> Unit,
     val move: (Float, Float, Float) -> Unit,
-    val swipe: (Int) -> Unit
+    val swipe: (Int) -> Unit,
+    val finish: () -> Unit
 )
 
-private val priceGutter = 30.dp
+private val priceGutter = 2.dp
 
 // A stationary press starts inspection. Horizontal drags scroll, leaving vertical
 // motion unconsumed for the dashboard's own scroll container.
@@ -148,6 +91,7 @@ private fun Modifier.chartTouch(period: Int, actions: State<TouchActions>) = poi
             if (event.changes.any { it.isConsumed }) break
             if (event.changes.none { it.pressed }) {
                 if (!panning && !inspecting) actions.value.select(fraction(finger.position.x))
+                if (panning && period in 1..3) actions.value.finish()
                 if (period == 0 && panning && abs(distance) > 32.dp.toPx()) {
                     actions.value.swipe(if (distance > 0) -1 else 1)
                 }
@@ -175,180 +119,138 @@ private fun Modifier.chartTouch(period: Int, actions: State<TouchActions>) = poi
 }
 
 @Composable
-fun MarketChart(days: List<Day>, day: Day, metric: Int, averageView: Boolean, setAverage: (Boolean) -> Unit, onSelect: (LocalDate) -> Unit) {
+fun MarketChart(vm:MarketModel,day:Day,metric:Int,info:()->Unit,settings:()->Unit) {
     var fullscreen by rememberSaveable { mutableStateOf(false) }
-    val isStatus = metric == STATUS
-    var period by rememberSaveable { mutableIntStateOf(1) }
-    val meansOnly = period == 1 && averageView
-    var show7 by rememberSaveable { mutableStateOf(true) }
-    var show30 by rememberSaveable { mutableStateOf(true) }
-    var slot by rememberSaveable(day.date) { mutableStateOf<Int?>(null) }
-    var inspect by rememberSaveable(period) { mutableStateOf(false) }
-    val earlierDay = day.takeIf { days.isNotEmpty() && it.date < days.first().date }
-    val series = if (period == 0) remember(day, metric, days) { intraday(day, metric, if (isStatus) statusHistory(days) else null) }
-        else remember(days, period, earlierDay, metric) {
-            history(if (earlierDay == null) days else listOf(earlierDay) + days, period, metric)
-        }
-    val maximum = series.size.coerceAtLeast(1)
-    val minimum = min(6, maximum)
-    val widest = min(90, maximum)
-    var span by rememberSaveable(period, maximum) { mutableFloatStateOf(min(20, maximum).toFloat()) }
-    var back by rememberSaveable(period, maximum) { mutableFloatStateOf(0f) }
-    val count = span.roundToInt().coerceIn(minimum, widest)
-    val start = (maximum - count - back.roundToInt()).coerceIn(0, maximum - count)
-    val window = series.subList(start, min(series.size, start + count))
-    val selected = if (period == 0) series.indexOfFirst { it.slot == slot }.takeIf { it >= 0 }
-        ?: series.lastIndex else series.indexOfFirst { it.date.bucket(period) == day.date.bucket(period) }
-    LaunchedEffect(day.date, period, maximum) {
-        if (selected >= 0 && selected !in start until start + count) {
-            back = (maximum - selected - count / 2 - 1).coerceIn(0, maximum - count).toFloat()
-        }
+    var period by rememberSaveable(vm.defaultPeriod) { mutableIntStateOf(vm.defaultPeriod) }
+    val line=period==0 || period==4
+    val meansOnly=!line && vm.averageView
+    val market=vm.market
+    val series=remember(market,metric,period,if(line) day.date else null) {market.series(metric,period,day)}
+    val maximum=series.size.coerceAtLeast(1)
+    val minimum=if(line) maximum else min(6,maximum)
+    var span by rememberSaveable(period,maximum){mutableFloatStateOf(if(line) maximum.toFloat() else min(36,maximum).toFloat())}
+    var back by rememberSaveable(period,maximum){mutableFloatStateOf(0f)}
+    var node by rememberSaveable(period,day.date){mutableIntStateOf(-1)}
+    var inspect by rememberSaveable(period){mutableStateOf(false)}
+    val count=span.roundToInt().coerceIn(minimum,maximum)
+    val start=(maximum-count-back.roundToInt()).coerceIn(0,maximum-count)
+    val window=series.subList(start,min(series.size,start+count))
+    val selected=if(line) node.takeIf {it in series.indices}?:series.lastIndex
+        else series.indexOfFirst { it.date.bucket(period)==day.date.bucket(period) }
+    LaunchedEffect(period,day.date,maximum) {
+        if(selected>=0 && selected !in start until start+count)
+            back=(maximum-selected-count/2-1).coerceIn(0,maximum-count).toFloat()
     }
-    val cursor = (selected - start).takeIf { it in window.indices }
-    val focus = cursor?.let { window[it] } ?: window.lastOrNull()
-    val light = surfaceBg.luminance() > .4f
-    val firstColor = if (light) Color(0xFFD88100) else Color(0xFFFFBD4C)
-    val secondColor = if (light) Color(0xFF8C48CE) else Color(0xFFD19DFF)
-    fun transform(dx: Float, zoom: Float, pivot: Float) {
-        if (!dx.isFinite() || !zoom.isFinite() || !pivot.isFinite() || zoom <= 0f) return
-        val next = (span / zoom).coerceIn(minimum.toFloat(), widest.toFloat())
-        back = (back + dx * span + (span - next) * (1f - pivot)).coerceIn(0f, maximum - next)
-        span = next
-        inspect = false
+    val cursor=(selected-start).takeIf {it in window.indices}
+    val focus=cursor?.let {window[it]} ?:window.lastOrNull()
+    val shown=if(!line && selected<0) market.at(day.date,metric) else focus?:market.at(day.date,metric)
+    val colors=listOf(ink,if(vm.light) Color(0xffc07700) else Color(0xffffb22d),
+        if(vm.light) Color(0xffc82384) else Color(0xfff03a9c),if(vm.light) Color(0xff008367) else Color(0xff139577))
+    fun transform(dx:Float,zoom:Float,pivot:Float) {
+        if(!dx.isFinite() || !zoom.isFinite() || !pivot.isFinite() || zoom<=0) return
+        val next=(span/zoom).coerceIn(minimum.toFloat(),maximum.toFloat())
+        back=(back+dx*span+(span-next)*(1-pivot)).coerceIn(0f,maximum-next)
+        span=next
+        inspect=false
     }
-    fun go(date: LocalDate) {
-        if (date != day.date) onSelect(date)
+    fun pick(i:Int) {
+        val q=series.getOrNull(i)?:return
+        inspect=true
+        if(line) node=i else vm.selected=q.date
     }
-    val actions = rememberUpdatedState(TouchActions(
-        select = { at ->
-            val quote = window.getOrNull((at * count).toInt().coerceIn(0, count - 1))
-            if (quote != null) {
-                inspect = true
-                if (period == 0) slot = quote.slot
-                else if (period == 1 || quote.bar != null) go(quote.date)
-            }
-        },
-        move = ::transform,
-        swipe = { direction ->
-            val next = if (direction < 0) days.lastOrNull { it.date < day.date }
-                       else days.firstOrNull { it.date > day.date }
-            if (next != null) go(next.date)
-        }
-    ))
-    val focusDay = days.firstOrNull { it.date == focus?.date } ?: day
-    val title = indexTitle(metric)
-    val controls: @Composable (Boolean, Boolean) -> Unit = { large, wide ->
-        if (large && !wide) {
-            Row(Modifier.fillMaxWidth().height(54.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, color = ink, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+    fun step(dir:Int) {
+        if(line && period==0) vm.selected=day.date.plusDays(dir.toLong()).coerceIn(market.start,vm.today)
+        else pick((if(cursor==null) start+window.lastIndex else selected)+dir)
+    }
+    val actions=rememberUpdatedState(TouchActions(
+        {pick(start+(it*count).toInt().coerceIn(0,count-1))},::transform,::step, {
+            if(cursor==null && window.isNotEmpty()) vm.selected=window.last().date
+        }))
+    val focusDay=vm.day(shown.date)
+    val chart: @Composable ColumnScope.(Boolean,Boolean)->Unit={large,wide->
+        if(!wide) {
+            Tape(if(line) market.at(shown.date,metric) else shown,info)
+            Line()
+            Row(Modifier.fillMaxWidth().height(32.dp).padding(horizontal=5.dp),verticalAlignment=Alignment.CenterVertically) {
+                val label=when {
+                    !line && selected<0 -> "无历史行情"
+                    shown.sample -> "模拟行情"
+                    period in 2..3 -> "累计 "+(shown.bar?.count?:0)+" 天"
+                    focusDay.closed -> "已收盘"
+                    focusDay.meals.isEmpty() -> "未记餐 · 持平"
+                    shown.bar==null -> "未结算"
+                    else -> "盘中估算"
+                }
+                Text(label,color=if(shown.sample) Color(0xff598ff2) else muted,fontSize=12.sp)
+                if(!vm.demo && window.any {it.sample} && !shown.sample)
+                    Text("   含模拟历史",fontSize=12.sp,color=Color(0xff598ff2))
+                else Text("   量 / kcal",fontSize=12.sp,color=muted)
                 Spacer(Modifier.weight(1f))
-                Text((focus?.date ?: day.date).toString(), fontFamily = mono, fontSize = 15.sp, color = muted)
+                if(period==0 || period==1 && (cursor!=null || selected<0)) DateSwitch(vm)
+                else Text(shown.date.toString(),fontSize=13.sp,color=ink)
             }
+            Line()
         }
-        Row(Modifier.fillMaxWidth().height(37.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            if (large && wide) Text(title, color = ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            listOf(0 to "分时", 1 to "日线", 2 to "周K", 3 to "月K").forEach { (index, name) ->
-                val active = index == period
-                Box(Modifier.weight(1f).fillMaxHeight().semantics { this.selected = active }
-                    .clickable { period = index }, contentAlignment = Alignment.Center) {
-                    Text(name, fontSize = 15.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                        color = if (active) ink else lerp(ink, muted, .55f))
-                    if (active) Box(Modifier.align(Alignment.BottomCenter).size(26.dp, 2.dp)
-                        .background(Color(0xFFEB3138)))
+        Row(Modifier.fillMaxWidth().height(if(wide) 32.dp else 38.dp),verticalAlignment=Alignment.CenterVertically) {
+            if(wide) Text(indexTitle(metric)+"  "+shown.close.price(),color=ink,fontSize=15.sp)
+            periods.forEachIndexed { i,name->
+                val active=i==period
+                Box(Modifier.weight(1f).fillMaxHeight().semantics {this.selected=active}.clickable {period=i},contentAlignment=Alignment.Center) {
+                    Text(name,fontSize=16.sp,color=if(active) ink else muted,fontWeight=if(active) FontWeight.Medium else FontWeight.Normal)
+                    if(active) Box(Modifier.align(Alignment.BottomCenter).size(15.dp,3.dp).background(up,RoundedCornerShape(2.dp)))
                 }
             }
-            Row(Modifier.fillMaxHeight().clickable { fullscreen = !large }.padding(horizontal = 5.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                val color = muted
-                Canvas(Modifier.size(14.dp)) {
-                    val d = size.width
-                    for (i in 0..1) for (j in 0..1) {
-                        val x = if (i == 0) .08f else .92f
-                        val y = if (j == 0) .08f else .92f
-                        val dx = if (i == 0) .29f else -.29f
-                        val dy = if (j == 0) .29f else -.29f
-                        val a = if (large) x + dx else x
-                        val b = if (large) y + dy else y
-                        drawLine(color, Offset(a * d, y * d), Offset(a * d, (y + dy) * d), 1.7.dp.toPx())
-                        drawLine(color, Offset(x * d, b * d), Offset((x + dx) * d, b * d), 1.7.dp.toPx())
-                    }
-                }
-                Spacer(Modifier.width(5.dp))
-                Text(if (large) "收起" else "大图", color = muted, fontSize = 13.sp)
-            }
+            Text(if(large) "收起" else "设置",color=muted,fontSize=13.sp,modifier=Modifier.clickable {if(large) fullscreen=false else settings()}.padding(6.dp))
         }
         Line()
-        Row(Modifier.fillMaxWidth().heightIn(min = 30.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            if (period == 1) {
-                Row(Modifier.clip(RoundedCornerShape(4.dp)).background(panel)) {
-                    listOf("K线","均线").forEachIndexed { i, title ->
-                        val selectedMode = (i == 1) == meansOnly
-                        Box(Modifier.size(34.dp,27.dp)
-                            .background(if(selectedMode) accent.copy(.12f) else Color.Transparent)
-                            .semantics { this.selected = selectedMode }
-                            .clickable {
-                                if (!show7 && !show30) {show7=true;show30=true}
-                                setAverage(i==1)
-                            },contentAlignment=Alignment.Center) {
-                            Text(title,color=if(selectedMode) accent else muted,fontSize=12.sp,
-                                fontWeight=if(selectedMode) FontWeight.Bold else FontWeight.Normal)
-                        }
+        Row(Modifier.fillMaxWidth().height(if(wide) 34.dp else 42.dp),verticalAlignment=Alignment.CenterVertically) {
+            if(!line) {
+                Row(Modifier.background(panel,RoundedCornerShape(3.dp))) {
+                    listOf("K线","均线").forEachIndexed {i,name->
+                        val on=(i==1)==meansOnly
+                        Text(name,color=if(on) ink else muted,fontSize=13.sp,modifier=Modifier
+                            .background(if(on) grid else Color.Transparent).clickable {vm.chooseAverage(i==1)}.padding(6.dp))
                     }
                 }
-                Spacer(Modifier.width(6.dp))
-                Row(Modifier.weight(1f).horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
-                listOf(7 to focus?.ma7, 30 to focus?.ma30).forEach { (length, mean) ->
-                    val active = if (length == 7) show7 else show30
-                    val color = if (!active) muted else if (length == 7) firstColor else secondColor
-                    val description = if (!active) "关" else mean?.value.price()
-                    Text("MA$length $description", color = color, fontSize = 11.sp, lineHeight = 16.sp,
-                        fontWeight = FontWeight.Medium, letterSpacing = 0.sp,
-                        maxLines = 1, modifier = Modifier.clickable {
-                            if (length == 7) {
-                                show7 = !show7
-                                if(meansOnly && !show7) show30=true
-                            } else {
-                                show30 = !show30
-                                if(meansOnly && !show30) show7=true
-                            }
-                        }.padding(vertical = 5.dp))
-                    Spacer(Modifier.width(7.dp))
+                Spacer(Modifier.width(7.dp))
+                repeat(2){ col-> Column(Modifier.weight(1f)) {
+                    for(i in listOf(col,col+2)) {
+                        val active=vm.maMask and (1 shl i)!=0
+                        Text("M"+lengths[i]+":"+(if(active) shown.ma.getOrNull(i).price() else "关"),
+                            fontSize=12.sp,lineHeight=17.sp,letterSpacing=0.sp,color=if(active) colors[i] else muted,maxLines=1,
+                            modifier=Modifier.clickable {
+                                val mask=vm.maMask xor (1 shl i)
+                                if(mask!=0) {vm.maMask=mask;vm.settings()} else vm.toast("至少保留一条均线")
+                            })
+                    }
+                }}
+            } else Text(if(period==0) "餐后分时   "+day.date else "近五日 · 餐后点位",modifier=Modifier.weight(1f),color=muted,fontSize=13.sp)
+            if(!line) Text(if(vm.showMacd) "MACD ▾" else "副图 ▸",fontSize=12.sp,color=muted,modifier=Modifier.clickable {
+                vm.showMacd=!vm.showMacd;vm.settings()
+            }.padding(vertical=5.dp))
+        }
+        val screen=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+        val macd=vm.showMacd && !line && !wide
+        val bounds=if(large) Modifier.weight(1f) else Modifier.height(((screen-420).coerceIn(348,545)-if(macd) 0 else 58).dp)
+        Box(bounds.fillMaxWidth()) {
+            QuotePlot(window,period,meansOnly,vm.maMask,cursor,inspect,colors,macd,
+                Modifier.fillMaxSize().chartTouch(period,actions))
+            if(!wide || !large) Row(Modifier.fillMaxWidth().fillMaxHeight(if(macd) .50f else .66f).padding(horizontal=5.dp),
+                horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.Bottom) {
+                val pivot=cursor?.let {(it+.5f)/count}?:1f
+                ZoomKey("今",true){back=0f;inspect=false;node=-1;vm.selected=vm.today}
+                if(!line) {
+                    ZoomKey("＋",count>minimum){transform(0f,1.35f,pivot)}
+                    ZoomKey("−",count<maximum){transform(0f,.75f,pivot)}
                 }
-                }
-            } else {
-                val caption = when (period) {
-                    0 -> "餐后指数 · 横滑切换日期"
-                    2 -> "周内收盘指数"
-                    else -> "月内收盘指数"
-                }
-                Text(caption, color = muted, fontSize = 12.sp)
-                if (period != 0) Text("  有效 ${focus?.bar?.count ?: 0} 天", color = ink, fontSize = 12.sp)
-            }
-            if(period!=1) Spacer(Modifier.weight(1f))
-            if (period != 0 && widest > minimum) {
-                val pivot = cursor?.let { (it + .5f) / count } ?: 1f
-                ZoomKey("−", count < widest) { transform(0f, .75f, pivot) }
-                ZoomKey("＋", count > minimum) { transform(0f, 1.35f, pivot) }
-            }
-            if (days.isNotEmpty()) ZoomKey("今", true) {
-                inspect = false
-                back = 0f
-                slot = null
-                go(days.last().date)
+                ZoomKey("‹",true){step(-1)}
+                ZoomKey("›",true){step(1)}
+                ZoomKey(if(large) "×" else "⛶",true){fullscreen=!large}
             }
         }
+        if(inspect || line) ChartDetails(period,focus,focusDay,wide,meansOnly)
     }
-    val chart: @Composable ColumnScope.(Boolean, Boolean) -> Unit = { large, wide ->
-        controls(large, wide)
-        val screen = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
-        val bounds = if (large) Modifier.weight(1f) else Modifier.height((screen-480).coerceIn(248,305).dp)
-        QuotePlot(window, period, isStatus, meansOnly, show7, show30, cursor, inspect, firstColor, secondColor,
-            bounds.fillMaxWidth().chartTouch(period, actions))
-        if (inspect || period == 0) ChartDetails(period, focus, focusDay, wide, meansOnly)
-    }
-    Column(Modifier.fillMaxWidth()) { chart(false, false) }
+    Column(Modifier.fillMaxWidth()){chart(false,false)}
     if (fullscreen) {
         Dialog(onDismissRequest = { fullscreen = false }, properties = DialogProperties(
             usePlatformDefaultWidth = false, decorFitsSystemWindows = false
@@ -372,105 +274,71 @@ fun MarketChart(days: List<Day>, day: Day, metric: Int, averageView: Boolean, se
 
 @Composable
 private fun ZoomKey(symbol: String, enabled: Boolean, onClick: () -> Unit) {
-    val description = when (symbol) {
-        "今" -> "回到今天"
-        "＋" -> "放大图表"
-        else -> "缩小图表"
+    val description=when(symbol) {
+        "今"->"回到今天"; "＋"->"放大图表"; "−"->"缩小图表"; "‹"->"前移"; "›"->"后移";else->"切换全屏"
     }
-    Box(Modifier.size(28.dp, 30.dp).semantics { contentDescription = description }
-        .clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
-        Text(symbol, color = if (enabled) muted else muted.copy(alpha = .38f),
-            fontSize = if (symbol == "今") 12.sp else 18.sp)
+    Box(Modifier.size(32.dp).background(muted.copy(.23f),RoundedCornerShape(50)).semantics {contentDescription=description}
+        .clickable(enabled=enabled,onClick=onClick),contentAlignment=Alignment.Center) {
+        Text(symbol,color=ink.copy(if(enabled) .85f else .36f),fontSize=if(symbol=="今") 13.sp else 20.sp)
     }
 }
 
 @Composable
-private fun QuotePlot(
-    quotes: List<Quote>, period: Int, isStatus: Boolean, meansOnly: Boolean, show7: Boolean, show30: Boolean, cursor: Int?,
-    inspect: Boolean, shortColor: Color, longColor: Color, modifier: Modifier
-) {
-    val background = surfaceBg
-    val dark = background.luminance() < .4f
-    val positive = up
-    val negative = down
-    fun strong(color: Color) = when {
-        !dark && color.red > color.green -> Color(0xFFE72B35)
-        !dark -> Color(0xFF009D76)
-        color.red > color.green -> Color(0xFFFF474F)
-        else -> Color(0xFF00DBA3)
-    }
-    val rise = strong(positive)
-    val fall = strong(negative)
-    val intradayColor = if (dark) Color(0xFF80ABFF) else Color(0xFF2B76CE)
-    val guide = if (dark) Color(0xFFADC0D5) else Color(0xFF65798B)
-    val rule = if (dark) grid else Color(0xFFE6E8EB)
-    val text = ink
-    val axis = if (dark) muted else Color(0xFF81868C)
-    fun Quote.mean() = if (show7) ma7?.value else ma30?.value
-    val averages = quotes.filter { period == 1 }.flatMap {
-        listOfNotNull(it.ma7?.value.takeIf { show7 }, it.ma30?.value.takeIf { show30 })
-    }
-    val bars = quotes.mapNotNull { it.bar }
-    val held = quotes.mapNotNull { it.held }
-    val prices = if (meansOnly) averages else bars.flatMap { listOf(it.low,it.high) } + held + averages
-    if (prices.isEmpty()) {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            Text(when {
-                meansOnly -> "首次收盘后开始计算均线"
-                period == 0 -> "暂无有效的餐后指数"
-                period == 1 -> "暂无可绘制的饮食指数"
-                else -> "这段时间还没有有效收盘"
-            }, color = axis, fontSize = 13.sp)
-        }
+private fun QuotePlot(quotes:List<Quote>,period:Int,meansOnly:Boolean,mask:Int,cursor:Int?,
+    inspect:Boolean,colors:List<Color>,macd:Boolean,modifier:Modifier) {
+    val dark=surfaceBg.luminance()<.4f
+    val rise=up
+    val fall=if(dark) Color(0xff37a83a) else down
+    val intradayColor=if(dark) Color(0xffe9e9e9) else Color(0xff2b76ce)
+    val guide=if(dark) Color(0xffd0c699) else Color(0xff65798b)
+    val rule=grid
+    val text=ink
+    val axis=muted
+    val line=period==0 || period==4
+    val visible=lengths.indices.filter {mask and (1 shl it)!=0}
+    val averages=if(line) emptyList() else quotes.flatMap {q->visible.mapNotNull {q.ma.getOrNull(it)}}
+    val bars=quotes.mapNotNull {it.bar}
+    val prices=if(meansOnly) averages else bars.flatMap {listOf(it.low,it.high)}+quotes.mapNotNull {it.held}+averages
+    if(prices.isEmpty()) {
+        Box(modifier,contentAlignment=Alignment.Center){Text(if(meansOnly) "当前周期样本不足，请开启较短均线" else "本日还没有有效的餐后点位",color=axis,fontSize=13.sp)}
         return
     }
-    val lowest = prices.min()
-    val highest = prices.max()
-    val candleLow = bars.minOfOrNull { it.low } ?: lowest
-    val candleHigh = bars.maxOfOrNull { it.high } ?: highest
-    val range = (highest - lowest).coerceAtLeast(if (isStatus) 1.0 else 4.0)
-    val step = if (isStatus) {
-        val raw = range * POINTS_PER_UNIT / 4
-        val order = 10.0.pow(floor(log10(raw)))
-        listOf(1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0)
-            .first { it * order >= raw } * order / POINTS_PER_UNIT
-    } else (listOf(1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 25).firstOrNull { it * 4 >= range } ?: 25).toDouble()
-    val center = (lowest + highest) / 2
-    val bottom = if (isStatus) (center - 2 * step).coerceAtLeast(0.0)
-        else (center - 2 * step).coerceIn(0.0, 100 - 4 * step)
-    val top = bottom + step * 4
-    val maxKcal = ceil(quotes.maxOf { it.kcal ?: 0.0 } / 100).coerceAtLeast(1.0) * 100
-    val focus = cursor ?: quotes.lastIndex
-    val quote = quotes[focus]
-    val kcal = quote.kcal?.let { "${it.roundToLong()} kcal" } ?: if(quote.held!=null) "—" else "待补"
-    val summary = quote.date.toString()+"，"+when {
-        meansOnly -> "MA7 "+quote.ma7?.value.price()+"，MA30 "+quote.ma30?.value.price()
-        quote.held!=null -> "沿用前值 "+quote.held.price()
-        else -> "指数 "+quote.bar?.close.price()
-    }+"，热量 "+kcal
+    val lowest=prices.min()
+    val highest=prices.max()
+    val candleLow=bars.minOfOrNull {it.low}?:lowest
+    val candleHigh=bars.maxOfOrNull {it.high}?:highest
+    val range=(highest-lowest).coerceAtLeast(.25)
+    val step=range/4
+    val bottom=((lowest+highest-range)/2).coerceAtLeast(0.0)
+    val top=bottom+4*step
+    val maxKcal=quotes.flatMap {it.volMa.filterNotNull()+listOfNotNull(it.kcal)}.maxOrNull()?.coerceAtLeast(1.0)?:1.0
+    val focus=cursor?:quotes.lastIndex
+    val quote=quotes[focus]
+    val kcal=quote.kcal.fmt(0)
+    val summary=quote.date.toString()+" 指数 "+quote.close.price()+" 热量 "+kcal
     Canvas(modifier.semantics { contentDescription = summary }) {
         val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-            textSize = 10.5.sp.toPx().coerceIn(10.dp.toPx(), 11.5.dp.toPx())
+            textSize = 12.sp.toPx().coerceIn(10.dp.toPx(), 13.dp.toPx())
         }
         val left = priceGutter.toPx()
         val right = size.width
         val width = right - left
         if (width < 90.dp.toPx() || size.height < 100.dp.toPx()) return@Canvas
         val compact = size.height < 242.dp.toPx()
-        val volBottom = size.height - 21.dp.toPx()
-        val volTop = volBottom - (size.height * .18f).coerceIn(26.dp.toPx(), 78.dp.toPx())
-        val priceBottom = volTop - (if (compact) 18.dp else 22.dp).toPx()
-        val startY = 1.dp.toPx()
-        val height = priceBottom - startY
-        val room = min(17.dp.toPx(), height * .14f)
-        val labelY = size.height - 10.dp.toPx()
+        val volBottom=size.height*(if(macd) .80f else 1f)
+        val volTop=volBottom-size.height*(if(macd) .145f else .20f)
+        val priceBottom=volTop-(if(compact) 30.dp else 43.dp).toPx()
+        val startY=1.dp.toPx()
+        val height=priceBottom-startY
+        val room=min(16.dp.toPx(),height*.14f)
+        val labelY=priceBottom+10.dp.toPx()
         val spacing = width / quotes.size
         val half = min(14.dp.toPx(), spacing * .325f)
         fun x(i: Int) = left + spacing * (i + .5f)
         fun y(value: Double) = startY + room + ((top - value) / (top - bottom)).toFloat() * (height - room * 2)
         val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx()))
-        val current = if(meansOnly) quote.mean() else quote.bar?.close ?: quote.held
+        val current=if(meansOnly) visible.firstNotNullOfOrNull {quote.ma.getOrNull(it)} else quote.close
         val border = .6.dp.toPx()
         val axisX = 3.dp.toPx()
         // The left labels live inside the grid. Leave a narrow clear strip so
@@ -486,22 +354,21 @@ private fun QuotePlot(
             val price = top - i * step
             val at = y(price)
             if (height >= 112.dp.toPx() || i % 2 == 0) {
-                drawLine(rule, Offset(left, at), Offset(right, at), border)
-                label(pen, (price * POINTS_PER_UNIT).roundToInt().toString(), axisX, at, axis, Paint.Align.LEFT)
+                drawLine(rule, Offset(left, at), Offset(right, at), border,pathEffect=dash)
+                if(i!=4) {
+                    val intersects=quotes.take(ceil(47.dp.toPx()/spacing).toInt()).any { q->
+                        q.bar?.let {at in (y(it.high)-5.dp.toPx())..(y(it.low)+5.dp.toPx())}==true
+                    }
+                    if(!intersects || meansOnly) label(pen,price.price(),axisX,at,axis.copy(.82f),Paint.Align.LEFT)
+                }
             }
         }
-        val volY = (priceBottom + volTop) / 2
-        label(pen, "VOL  热量", axisX, volY, axis, Paint.Align.LEFT)
-        label(pen, kcal, pen.measureText("VOL  热量") + 10.dp.toPx(), volY, text, Paint.Align.LEFT)
-        val stamp = when (period) {
-            0 -> slots[quote.slot!!]
-            3 -> "${quote.date.monthValue}月"
-            else -> quote.date.stamp()
+        val volY=volTop-10.dp.toPx()
+        label(pen,"热量  "+kcal+" kcal",axisX,volY,if((quote.delta?:0.0)>0) rise else if((quote.delta?:0.0)<0) fall else axis,Paint.Align.LEFT)
+        if(!line && width>266.dp.toPx()){
+            label(pen,"M5:"+quote.volMa.getOrNull(0).fmt(0),right*.43f,volY,text,Paint.Align.LEFT)
+            label(pen,"M10:"+quote.volMa.getOrNull(1).fmt(0),right*.71f,volY,colors[1],Paint.Align.LEFT)
         }
-        if (right > 220.dp.toPx()) label(pen, stamp, right - axisX, volY, axis, Paint.Align.RIGHT)
-        val upperVolume = if (maxKcal >= 10000) "${(maxKcal / 1000).amount()}k" else maxKcal.roundToLong().toString()
-        label(pen, upperVolume, axisX, volTop + 7.dp.toPx(), axis, Paint.Align.LEFT)
-        label(pen, "0", axisX, volBottom - 7.dp.toPx(), axis, Paint.Align.LEFT)
         if (current != null && !inspect && quotes.size > 1) {
             drawLine(guide.copy(alpha = .55f), Offset(left, y(current)), Offset(right, y(current)),
                 .65.dp.toPx(), pathEffect = dash)
@@ -511,7 +378,7 @@ private fun QuotePlot(
             val bar = q.bar
             val horizontal = x(i)
             val color = when {
-                period == 0 -> intradayColor
+                line -> intradayColor
                 bar == null -> axis
                 bar.close > bar.open -> rise
                 bar.close < bar.open -> fall
@@ -521,10 +388,10 @@ private fun QuotePlot(
                 val at = y(q.held)
                 drawLine(axis,Offset(horizontal-half,at),Offset(horizontal+half,at),1.3.dp.toPx())
             }
-            if (bar != null && period != 0 && !meansOnly) {
+            if (bar != null && !line && !meansOnly) {
                 val upper = y(max(bar.open, bar.close))
                 val lower = y(min(bar.open, bar.close))
-                val wick = .9.dp.toPx()
+                val wick = min(.95.dp.toPx(),spacing*.55f)
                 drawLine(color, Offset(horizontal, y(bar.high)), Offset(horizontal, upper), wick)
                 drawLine(color, Offset(horizontal, lower), Offset(horizontal, y(bar.low)), wick)
                 val edge = min(1.15.dp.toPx(), spacing * .15f)
@@ -539,46 +406,55 @@ private fun QuotePlot(
                     } else drawRect(color, origin, body)
                 }
             }
-            tracePoints += bar?.let { Offset(horizontal, y(it.close)) }
+            tracePoints += q.close?.let {Offset(horizontal,y(it))}
             if (q.kcal != null && q.kcal > 0.0) {
                 val h = (volBottom - volTop) * (q.kcal / maxKcal).toFloat()
-                val volumeHalf = half * .74f
+                val volumeHalf = half * .93f
                 val corner = Offset(horizontal - volumeHalf, volBottom - h)
                 val volume = Size(volumeHalf * 2, h)
-                if (period != 0 && bar != null && bar.close > bar.open && h > 1.dp.toPx()) {
+                if (!line && bar != null && bar.close > bar.open && h > 1.dp.toPx()) {
                     drawRect(color, corner, volume, style = Stroke(.85.dp.toPx()))
                 } else drawRect(color, corner, volume)
             }
         }
-        if (period == 0) {
-            if (quotes.size == 1) {
-                val at = tracePoints.first()!!
-                val extent = Offset(11.dp.toPx(), 0f)
-                drawLine(intradayColor, at - extent, at + extent, 1.8.dp.toPx())
-            } else trace(tracePoints, intradayColor, 1.45.dp.toPx(), 2.5.dp.toPx())
-        } else if (period == 1) {
-            fun meanLine(short: Boolean) = quotes.mapIndexed { i, q ->
-                (if (short) q.ma7 else q.ma30)?.let { Offset(x(i), y(it.value)) }
+        if(line) trace(tracePoints,intradayColor,1.45.dp.toPx(),2.5.dp.toPx())
+        else {
+            for(j in visible.reversed()) {
+                val points=quotes.mapIndexed {i,q->q.ma[j]?.let {Offset(x(i),y(it))}}
+                trace(points,colors[j],if(meansOnly) 1.65.dp.toPx() else 1.1.dp.toPx())
             }
-            fun paintMean(short:Boolean,color:Color) {
-                val line = meanLine(short)
-                val stroke = if(meansOnly) 1.8.dp.toPx() else 1.1.dp.toPx()
-                trace(line,color,stroke)
-                if(meansOnly) line[focus]?.let { p ->
-                    drawCircle(color.copy(.16f),5.dp.toPx(),p)
-                    drawCircle(color,2.8.dp.toPx(),p)
-                }
+            repeat(2){ j->
+                trace(quotes.mapIndexed {i,q->q.volMa[j]?.let { Offset(x(i),volBottom-(volBottom-volTop)*(it/maxKcal).toFloat()) }},
+                    colors[j],1.dp.toPx())
             }
-            if (show30) paintMean(false,longColor)
-            if (show7) paintMean(true,shortColor)
         }
-        val ticks = min(quotes.size, (width / 58.dp.toPx()).toInt().coerceIn(2, 8))
+        if(macd) {
+            val header=volBottom+12.dp.toPx()
+            val a=volBottom+25.dp.toPx()
+            val b=size.height-3.dp.toPx()
+            val zero=(a+b)/2
+            val scale=quotes.maxOf {maxOf(abs(it.dif),abs(it.dea),abs(it.macd))}.coerceAtLeast(.00001)
+            fun my(v:Double)=zero-(zero-a)*(v/scale).toFloat()
+            pen.textSize=11.5.dp.toPx()
+            label(pen,"MACD(12,26,9)",axisX,header,axis,Paint.Align.LEFT)
+            label(pen,quote.macd.pointDelta(),right*.35f,header,if(quote.macd>0) rise else fall)
+            label(pen,"DIF "+quote.dif.price(),right*.593f,header,text)
+            label(pen,"DEA "+quote.dea.price(),right-axisX,header,colors[1],Paint.Align.RIGHT)
+            drawLine(rule,Offset(0f,zero),Offset(right,zero),border,pathEffect=dash)
+            quotes.forEachIndexed { i,q->
+                drawLine(if(q.macd>0) rise else fall,Offset(x(i),zero),Offset(x(i),my(q.macd)),min(1.15.dp.toPx(),spacing*.65f))
+            }
+            trace(quotes.mapIndexed {i,q->Offset(x(i),my(q.dif))},text,1.15.dp.toPx())
+            trace(quotes.mapIndexed {i,q->Offset(x(i),my(q.dea))},colors[1],1.15.dp.toPx())
+            if(cursor!=null && inspect) drawLine(guide,Offset(x(focus),a),Offset(x(focus),b),border,pathEffect=dash)
+        }
+        val ticks = min(quotes.size, if(period==4) 5 else (width / 65.dp.toPx()).toInt().coerceIn(2, 8))
         repeat(ticks) { j ->
             val i = if (ticks == 1) 0 else (j.toFloat() * quotes.lastIndex / (ticks - 1)).roundToInt()
             val q = quotes[i]
             val title = when (period) {
-                0 -> slots[q.slot!!]
-                3 -> "${q.date.monthValue}月"
+                0 -> if(q.sample) listOf("开盘","盘中","盘中","收盘")[q.slot!!] else slots[q.slot!!]
+                3 -> if(i==0 || i==quotes.lastIndex) "%02d/%02d".format(q.date.year%100,q.date.monthValue) else "${q.date.monthValue}月"
                 else -> q.date.stamp()
             }
             val edge = pen.measureText(title) / 2
@@ -601,7 +477,7 @@ private fun QuotePlot(
             }
         }
         // Labels extend into reserved space above and below the true OHLC range.
-        if (!meansOnly && bars.isNotEmpty() && room >= 15.dp.toPx() && abs(y(candleLow) - y(candleHigh)) > 34.dp.toPx()) {
+        if (!line && !meansOnly && bars.isNotEmpty() && room >= 15.dp.toPx() && abs(y(candleLow) - y(candleHigh)) > 34.dp.toPx()) {
             fun annotate(index: Int, value: Double, side: Int) {
                 val origin = Offset(x(index), y(value))
                 val direction = if (origin.x > left + width / 2) -1 else 1
@@ -623,11 +499,10 @@ private fun ChartDetails(period: Int, quote: Quote?, day: Day, wide: Boolean, me
     val bar = quote?.bar
     val date = quote?.date ?: day.date
     val head = when {
-        meansOnly -> date.stamp()+"  MA7 "+quote?.ma7?.value.price()+"（"+(quote?.ma7?.count?:0)+"天）  MA30 "+
-            quote?.ma30?.value.price()+"（"+(quote?.ma30?.count?:0)+"天）"+
-            (if(!day.closed && quote?.ma7!=null) "  未收盘，沿用前值" else "")
+        meansOnly -> date.stamp()+"  "+lengths.mapIndexed {i,n->"M$n "+quote?.ma?.getOrNull(i).price()}.joinToString("  ")
         bar == null && quote?.held!=null -> date.stamp()+"  沿用前值 "+quote.held.price()+"，无新增收盘"
         bar == null -> "${date.stamp()}  暂无有效指数"
+        period == 0 && quote.sample -> "${date.stamp()}  模拟分时  ${bar.close.price()} 点"
         period == 0 -> "${date.stamp()}  ${slots[quote.slot!!]}后 ${bar.close.price()} 点"
         else -> {
             val last = if (period == 1 && !day.closed) "暂" else "收"
@@ -636,7 +511,7 @@ private fun ChartDetails(period: Int, quote: Quote?, day: Day, wide: Boolean, me
     }
     Text(head, color = ink, fontSize = 11.sp, lineHeight = 17.sp,
         fontWeight = FontWeight.Medium, letterSpacing = 0.sp, modifier = Modifier.padding(top = 4.dp))
-    if (bar != null) {
+    if (bar != null && !quote.sample) {
         val meals = day.meals.filter { period != 0 || it.slot == quote.slot }.joinToString("  ") { meal ->
             val content = if (meal.skipped) "已跳过" else meal.foods.joinToString("、") { it.name }
             "${slots[meal.slot]} $content"

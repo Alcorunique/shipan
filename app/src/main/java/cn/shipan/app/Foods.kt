@@ -101,7 +101,7 @@ fun parseFoods(text: String): List<Food> {
 private fun demoMeal(slot: Int, vararg portions: Pair<String, Int>, scale: Double = 1.0): Meal =
     Meal(slot, portions.map { (name, grams) ->
         val portion = (grams * scale).roundToInt().toDouble()
-        byName.getValue(name).food.scaled(portion).copy(source = "演示估算")
+        byName.getValue(name).food.scaled(portion).copy(source = "模拟估算")
     })
 
 /** Backfill only dates preceding the original demo. Never change an existing entry. */
@@ -184,7 +184,7 @@ fun demoDays(today: LocalDate): List<Day> = (29L downTo 0L).map { age ->
     val meals = when (i) {
         6 -> listOf(breakfast)
         18 -> listOf(breakfast, lunch, dinner.copy(foods = dinner.foods.mapIndexed { j, food ->
-            if (j == 0) food.copy(values = food.values.dropLast(1) + listOf(null), source = "演示 · 脂肪待补")
+            if (j == 0) food.copy(values = food.values.dropLast(1) + listOf(null), source = "模拟 · 脂肪待补")
             else food
         }))
         22 -> listOf(Meal(0, emptyList(), skipped = true), lunch, dinner)
@@ -192,4 +192,26 @@ fun demoDays(today: LocalDate): List<Day> = (29L downTo 0L).map { age ->
     }
     Day(date, meals = meals, closed = i != 6 && i != 18,
         weight = if (i % 2 == 0) (638 + i / 4 + (i * 3 % 7) - 3) / 10.0 else null)
+}
+
+// Deterministic samples for annual reports in the simulation book only.
+fun simulationYear(anchor:LocalDate,existing:List<Day> = emptyList()):List<Day> {
+    val random=kotlin.random.Random(8502)
+    val templates=extendedDemo(anchor).filter {it.closed}
+    val first=existing.minOfOrNull {it.date}?:anchor
+    val older=(365L downTo 1L).mapNotNull { age->
+        val date=anchor.minusDays(age)
+        if(date>=first) return@mapNotNull null
+        val template=templates.random(random)
+        val meals=template.meals.map { meal->meal.copy(foods=meal.foods.map {f->
+            f.scaled((f.grams*random.nextDouble(.83,1.16)).roundToInt().toDouble())
+        }) }
+        Day(date,meals=meals,closed=true,weight=if(age%3==0L) 64+random.nextDouble(-.7,.9) else null,seeded=true)
+    }
+    val active=existing.ifEmpty {listOf(Day(anchor,meals=listOf(
+        demoMeal(0,"燕麦片" to 47,"鸡蛋" to 65,"牛奶" to 250),
+        demoMeal(1,"米饭" to 230,"番茄炒蛋" to 175,"鸡胸肉" to 108,"西兰花" to 125),
+        demoMeal(3,"苹果" to 140)
+    )))}
+    return older+active
 }
