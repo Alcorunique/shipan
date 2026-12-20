@@ -57,7 +57,7 @@ import kotlinx.coroutines.*
             }
         }
         Trend(values,p.low.getOrNull(index),p.high.getOrNull(index))
-        Note(if(index==4) "体重仅作趋势记录，不参与指数计算。" else
+        Note(if(index==4) "体重记录用于查看趋势。个人盘同步至「我的」，已确认的评分计划不变。" else
             "背景带为当前计划 ${p.low[index].fmt(0)}–${p.high[index].fmt(0)} ${unitOf(index)} · 含未收盘摄入")
         Head("自选指标","记录体重"){weight=true}
         Note("点星标置顶，点指标查看走势。右列为较昨日的摄入或体重变化。")
@@ -100,9 +100,9 @@ import kotlinx.coroutines.*
         AlertDialog(onDismissRequest={weight=false},title={Text("今日体重")},text={
             OutlinedTextField(value,{value=it},singleLine=true,label={Text("千克（kg）")},
                 keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
-        },confirmButton={TextButton(enabled=n!=null && n in 0.1..1500.0,onClick={
+        },confirmButton={TextButton(enabled=n!=null && n in 0.1..1500.0 && (vm.demo || vm.body().copy(weight=value).complete()),onClick={
             vm.save(d.copy(weight=n)){
-                if(!vm.demo) vm.updateBody(vm.body().copy(weight=n.toString()))
+                if(!vm.demo) vm.updateBody(vm.body().copy(weight=value))
                 weight=false;select(4)
             }
         }){Text("保存")}},dismissButton={TextButton(onClick={weight=false}){Text("取消")}})

@@ -171,8 +171,8 @@ fun unitOf(i:Int)=when(i){0->"kcal";4->"kg";else->"g"}
             .statusBarsPadding().background(surfaceBg).navigationBarsPadding().displayCutoutPadding()) {
             if(vm.failure || vm.switching) {
                 if(!vm.busy) Button(onClick={vm.load()},modifier=Modifier.align(Alignment.Center)) { Text("重新读取账本") }
-            } else if(!vm.demo && vm.plans.isEmpty() && vm.days.none { it.meals.isNotEmpty() }) {
-                PlanDialog(vm,Plan(),true,{vm.load(true)},{plan,_->vm.setPlan(plan,vm.today){}},first=true)
+            } else if(!vm.demo && (!vm.initialized || !vm.body().complete() || vm.plans.isEmpty())) {
+                FirstPlan(vm) { tab=0;edit=-2 }
             } else if(edit != -2) {
                 val d=vm.day(LocalDate.parse(date))
                 BackHandler { if(!vm.busy) edit=-2 }

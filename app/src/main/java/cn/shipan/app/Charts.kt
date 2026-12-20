@@ -503,7 +503,7 @@ private fun ChartDetails(period: Int, quote: Quote?, day: Day, wide: Boolean, me
         bar == null && quote?.held!=null -> date.stamp()+"  沿用前值 "+quote.held.price()+"，无新增收盘"
         bar == null -> "${date.stamp()}  暂无有效指数"
         period == 0 && quote.sample -> "${date.stamp()}  模拟分时  ${bar.close.price()} 点"
-        period == 0 && quote.activity -> "${date.stamp()}  运动加分后  ${bar.close.price()} 点"
+        period == 0 && quote.activity -> "${date.stamp()}  运动后  ${bar.close.price()} 点"
         period == 0 && quote.slot==null -> "${date.stamp()}  全天收盘  ${bar.close.price()} 点"
         period == 0 -> "${date.stamp()}  ${slots[quote.slot!!]}后 ${bar.close.price()} 点"
         else -> {
@@ -519,7 +519,7 @@ private fun ChartDetails(period: Int, quote: Quote?, day: Day, wide: Boolean, me
             "${slots[meal.slot]} $content"
         }
         val description=when {
-            quote.activity -> "额外运动 ${day.workouts.filter {it.extra}.sumOf {it.minutes}} 分钟  ·  +${(day.activityBonus*100).fmt(2)} 个百分点"
+            quote.activity -> "额外运动 ${day.workouts.filter {it.extra}.sumOf {it.minutes}} 分钟  ·  ${day.extraKcal} kcal"
             period in 2..3 -> "最后一天 · $meals"
             else -> meals
         }

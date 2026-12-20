@@ -36,12 +36,16 @@ import kotlinx.coroutines.*
     var url by remember(vm.endpoint) { mutableStateOf(vm.endpoint) }
     val valid=url.isBlank() || runCatching { ServerRecognizer(url) }.isSuccess
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=16.dp)) {
-        PageTitle("我的","食盘  0.4.0")
+        PageTitle("我的","食盘  0.5.0")
         Head(vm.nickname.ifBlank {"个人资料"},"编辑资料 ›"){dialog="资料"}
         val identity=listOf(vm.age to " 岁",vm.height to " cm",vm.body().weight to " kg",vm.targetWeight to " kg 目标").filter {it.first.isNotBlank()}
         Note(identity.joinToString("   "){it.first+it.second}.ifBlank {"填写身高和当前体重，可估算个人饮食目标。"})
         Spacer(Modifier.height(12.dp))
         Line()
+        if(!vm.demo) {
+            BodyReview(vm) {dialog="DeepSeek"}
+            Line()
+        }
         Head("饮食目标","按身高体重设置 ›"){dialog="计划"}
         Note("今日 "+today.plan.mode+"  "+today.plan.low[0].fmt(0)+"–"+today.plan.high[0].fmt(0)+" kcal   ·   "+if(vm.demo) "模拟盘" else "个人盘")
         Spacer(Modifier.height(10.dp))
@@ -51,7 +55,7 @@ import kotlinx.coroutines.*
         Note(if(vm.demo) "含一年模拟记录。重置仅替换模拟盘数据。" else "个人盘只统计自己的记录。启动行情与真实餐食分开。",Modifier.padding(vertical=8.dp))
         Line()
         Head("DeepSeek",if(vm.connected) "已配置 · 管理 ›" else "配置 API Key ›"){dialog="DeepSeek"}
-        Note("识别文字、餐食照片，生成所选日、周、月或年度复盘。")
+        Note(if(vm.demo) "切换到个人盘，可查看体重目标和 DeepSeek 解读。" else "支持身体指标解读、餐食识别和饮食复盘，发送前可核对数据。")
         Spacer(Modifier.height(12.dp))
         Line()
         Head("看盘偏好")
@@ -108,11 +112,11 @@ import kotlinx.coroutines.*
         }
         Spacer(Modifier.height(24.dp))
     }
-    if(dialog=="资料") IdentityDialog(vm){dialog=""}
+    if(dialog=="资料") IdentityDialog(vm,{dialog=""}) {dialog=if(it && !vm.demo) "重算" else ""}
     else if(dialog=="DeepSeek") KeyDialog(vm){dialog=""}
-    else if(dialog=="计划") PlanDialog(vm,next,today.meals.isEmpty(),{dialog=""}, { plan,now ->
+    else if(dialog=="计划" || dialog=="重算") PlanDialog(vm,next,today.meals.isEmpty(),{dialog=""}, { plan,now ->
         vm.setPlan(plan,if(now) vm.today else tomorrow){dialog="";vm.toast(if(now) "今日生效" else "明日生效")}
-    },false) else if(dialog.isNotEmpty()) AlertDialog(onDismissRequest={dialog=""},title={Text(dialog)},text={
+    },recalculate=dialog=="重算") else if(dialog.isNotEmpty()) AlertDialog(onDismissRequest={dialog=""},title={Text(dialog)},text={
         Text(if(dialog=="重置模拟盘") "模拟记录将恢复为初始示例。个人盘保持不变。" else
             "将用所选备份替换当前${if(vm.demo) "模拟" else "个人"}盘的全部记录与计划。请先确认已备份。")
     },confirmButton={TextButton(onClick={
@@ -121,14 +125,18 @@ import kotlinx.coroutines.*
     }){Text("确认替换")}},dismissButton={TextButton(onClick={dialog=""}){Text("取消")}})
 }
 
-@Composable fun PlanDialog(vm:MarketModel,initial:Plan,allowToday:Boolean,dismiss:()->Unit,save:(Plan,Boolean)->Unit,first:Boolean) {
+@Composable fun PlanDialog(vm:MarketModel,initial:Plan,allowToday:Boolean,dismiss:()->Unit,save:(Plan,Boolean)->Unit,profile:Body=vm.body(),manual:Boolean=false,recalculate:Boolean=false) {
     val modes=listOf("减脂","维持","增肌")
-    var body by remember { mutableStateOf(vm.body()) }
-    var auto by remember { mutableStateOf(first || initial==Plan() || initial==body.suggest(initial.mode,initial.ratios)) }
+    var body by remember { mutableStateOf(profile) }
+    var auto by remember { mutableStateOf(!manual && (recalculate || initial==Plan() || initial==body.suggest(initial.mode,initial.ratios))) }
     var mode by remember { mutableStateOf(initial.mode) }
     fun fields(p:Plan)=(p.low+p.high).map { it.toString().removeSuffix(".0") }+p.ratios.map { it.toString() }
-    var fields by remember { mutableStateOf(fields(initial)) }
-    var now by remember { mutableStateOf(first) }
+    var fields by remember {
+        val values=fields(initial)
+        mutableStateOf(if(manual && vm.plans.isEmpty() && profile.suggest(initial.mode,initial.ratios)==null)
+            List(8){""}+values.drop(8) else values)
+    }
+    var now by remember { mutableStateOf(manual || (recalculate && allowToday)) }
     val ratios=fields.drop(8).map { it.toIntOrNull()?:-1 }
     val suggested=body.suggest(mode,ratios)
     val visible=if(auto && suggested!=null) fields(suggested) else fields
@@ -139,11 +147,11 @@ import kotlinx.coroutines.*
             fields=fields.toMutableList().apply { set(i,v) } },readOnly=auto && i<8,singleLine=true,label={Text(label,fontSize=11.sp)},
             keyboardOptions=KeyboardOptions(keyboardType=if(i>=8) KeyboardType.Number else KeyboardType.Decimal),modifier=modifier)
     }
-    AlertDialog(onDismissRequest=dismiss,title={Text(if(first) "确认个人盘目标" else "个人目标")},text={
+    AlertDialog(onDismissRequest=dismiss,title={Text(if(manual) "确认自定目标" else "个人目标")},text={
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Tabs(modes,modes.indexOf(mode)) { mode=modes[it] }
             Spacer(Modifier.height(8.dp))
-            Tabs(listOf("按身体资料估算","手动设置"),if(auto) 0 else 1) {
+            if(!manual) Tabs(listOf("按身体资料估算","手动设置"),if(auto) 0 else 1) {
                 if(it==1 && auto && suggested!=null) fields=visible
                 auto=it==0
             }
@@ -172,19 +180,19 @@ import kotlinx.coroutines.*
             repeat(2){r->Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 repeat(2){c->val i=2*r+c;field(8+i,Modifier.weight(1f),slots[i]+" %")}
             }}
-            if(first) Note("确认后开始记录。可随时在「我的」调整。")
+            if(manual) Note("请按已有专业计划填写各项范围。")
             else if(allowToday) Row(verticalAlignment=Alignment.CenterVertically) {
                 Checkbox(now,{now=it});Text("从今天开始",fontSize=13.sp)
             } else Note("今天已有记录，新计划从明天开始。")
             if(!valid && (!auto || suggested!=null)) Text("请检查上下限和餐次占比。",fontSize=12.sp,color=MaterialTheme.colorScheme.error)
         }
     },confirmButton={TextButton(enabled=valid,onClick={
-        if(auto) vm.updateBody(body)
+        if(auto && !vm.demo) vm.updateBody(body)
         save(Plan(mode,nums.take(4),nums.drop(4),ratios),now)
-    }){Text(if(first) "确认并开始" else if(now) "今日生效" else "明日生效")}},dismissButton={TextButton(onClick=dismiss){Text(if(first) "返回模拟盘" else "取消")}})
+    }){Text(if(manual) "确认并开始" else if(now) "今日生效" else "明日生效")}},dismissButton={TextButton(onClick=dismiss){Text("取消")}})
 }
 
-@Composable private fun BodyFields(b:Body,update:(Body)->Unit) {
+@Composable internal fun BodyFields(b:Body,update:(Body)->Unit) {
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
         listOf("年龄 岁","身高 cm","体重 kg").forEachIndexed { i,title ->
             OutlinedTextField(listOf(b.age,b.height,b.weight)[i],{ v ->
@@ -197,29 +205,29 @@ import kotlinx.coroutines.*
                 keyboardOptions=KeyboardOptions(keyboardType=if(i==0) KeyboardType.Number else KeyboardType.Decimal))
         }
     }
-    Note("估算公式所用性别",Modifier.padding(vertical=4.dp))
+    Note("性别",Modifier.padding(vertical=4.dp))
     Tabs(sexNames,b.sex){update(b.copy(sex=it))}
     Note("日常活动量",Modifier.padding(vertical=4.dp))
     Tabs(activityNames,b.activity){update(b.copy(activity=it))}
 }
 
-@Composable private fun IdentityDialog(vm:MarketModel,close:()->Unit) {
+@Composable private fun IdentityDialog(vm:MarketModel,close:()->Unit,saved:(Boolean)->Unit) {
     var name by remember {mutableStateOf(vm.nickname)}
     var body by remember {mutableStateOf(vm.body())}
     var target by remember {mutableStateOf(vm.targetWeight)}
-    val valid=(body.age.isEmpty() || (body.age.toIntOrNull()?:0) in 1..130) &&
-        (body.height.isEmpty() || (body.height.toDoubleOrNull()?:0.0) in 20.0..300.0) &&
-        listOf(body.weight,target).all {it.isEmpty() || (it.toDoubleOrNull()?:0.0) in 0.1..1500.0}
+    val valid=body.complete() && validGoal(target)
+    val changed=body!=vm.body()
     AlertDialog(onDismissRequest=close,title={Text("个人资料")},text={
         Column(Modifier.verticalScroll(rememberScrollState())) {
             OutlinedTextField(name,{name=it.take(20)},label={Text("昵称")},singleLine=true)
             BodyFields(body){body=it}
-            OutlinedTextField(target,{target=it.take(6)},label={Text("目标体重 kg（仅展示）")},singleLine=true,
+            OutlinedTextField(target,{target=it.take(6)},label={Text("目标体重 kg（选填）")},singleLine=true,
                 keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
-            Note(if(valid) "仅保存在本机。保存后在饮食目标中重新估算，已有计划保持不变。" else "请核对年龄、身高和体重。")
+            Note(if(valid) "修改目标体重后，从当前体重重新计算进度。基础资料保存在本机。" else "请填写完整的年龄、身高、体重、性别和活动量，并核对目标体重。")
+            if(changed && !vm.demo) Note("保存后可确认新的评分计划，已记录的餐次保持原计划。")
         }
     },confirmButton={TextButton(enabled=valid,onClick={
-        vm.nickname=name.trim();vm.targetWeight=target;vm.updateBody(body);close()
+        vm.nickname=name.trim();vm.updateBody(body,target);saved(changed)
     }){Text("保存")}},dismissButton={TextButton(onClick=close){Text("取消")}})
 }
 

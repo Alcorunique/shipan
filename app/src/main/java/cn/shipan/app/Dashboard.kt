@@ -51,9 +51,10 @@ import androidx.compose.ui.res.painterResource
                 d.meals.isEmpty() -> "未记录沿用前收。记一餐后查看盘中变化。"
                 r.score==null -> "尚缺营养值或计划占比，补全后再计算。"
                 else -> {
-                    val i=if(metric in 0..3) metric else r.parts.indices.minBy { r.parts[it]!! }
+                    val i=if(metric in 0..3) metric else r.parts.indices.maxBy { (100-r.parts[it]!!)*indexWeights(metric)[it] }
                     val gap=r.scored[i]!!-r.scored[i]!!.coerceIn(d.plan.low[i]*r.fraction,d.plan.high[i]*r.fraction)
-                    (r.slot?.let {slots[it]}?:"全天")+" "+r.score.fmt()+" 分   "+when {
+                    val match=weightedMatch(r.parts,metric)
+                    (r.slot?.let {slots[it]}?:"全天")+" "+match.fmt()+" 分   "+when {
                         gap==0.0 -> (if(metric in 0..3) metrics[i] else "四项")+"在目标内"
                         else -> metrics[i]+(if(gap>0) "偏高 " else "偏低 ")+abs(gap).fmt()+" "+unitOf(i)
                     }
@@ -134,19 +135,47 @@ import androidx.compose.ui.res.painterResource
     }
     }
     if(info) AlertDialog(onDismissRequest={info=false},title={Text("点位与涨跌")},text={
-        Text("""开盘沿用前收。早、午、晚各按自己的计划占比独立计分，盘中显示最近餐次。零占比加餐只计入全天。全天确认收盘后才累计。漏记、未结算的往日持平。
-
-红涨绿跌。七个指数每日最多涨跌 10%，前收 3000 点时，涨停 3300，跌停 2700。单日点位最低 1000 点。
-
-热量在目标内得 100 分，超出区间 10% 得 97 分，20% 得 94 分。个人状态还看四项均分和最弱项。单餐饮食涨跌最多 1.5%，全天明显偏离才可能大跌。
-
-额外运动每分钟加 0.01 个百分点，每天最多加 0.60。只计入个人状态、减脂和增肌，有餐次评分后生效。运动不改变饮食目标，收盘时只加一次。
-
-收盘时合计所有摄入，重新对照全天目标。四项均达标且距各自区间中心不超过 1% 时涨停。严重偏离可跌停。点位仅供记录，无需刻意追求涨停。
-
-前为上一周期收盘，量为热量（kcal），振为高低差占前收的比例。点均线数值切换显示。MACD 反映点位变化速度。
-
-启动走势从零模拟到约 3000 点。模拟行情不计入个人营养统计。所有指数仅供记录计划执行情况，不能衡量身体健康或实际增肌减脂量。""",fontSize=14.sp,modifier=Modifier.verticalScroll(rememberScrollState()))
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            val available=!q.sample && r.score!=null
+            val weights=indexWeights(metric)
+            Text(indexTitle(metric)+" · "+(if(available) (r.slot?.let {slots[it]}?:"全天")+"匹配" else "评分权重"),
+                fontWeight=FontWeight.Bold,color=ink)
+            if(available) Text(weightedMatch(r.parts,metric).fmt()+" 分",fontFamily=mono,fontSize=24.sp,
+                color=ink,fontWeight=FontWeight.Bold,modifier=Modifier.padding(vertical=4.dp))
+            Row(Modifier.fillMaxWidth().padding(vertical=6.dp)) {
+                listOf("指标","匹配分","权重","计入分").forEachIndexed {i,label->
+                    Text(label,fontSize=12.sp,color=muted,modifier=Modifier.weight(1f),
+                        textAlign=if(i==0) androidx.compose.ui.text.style.TextAlign.Start else androidx.compose.ui.text.style.TextAlign.End)
+                }
+            }
+            Line()
+            weights.forEachIndexed { i,w->
+                if(w>0) Row(Modifier.fillMaxWidth().padding(vertical=6.dp)) {
+                    val v=r.parts[i].takeIf {available}
+                    Text(metrics[i],fontSize=14.sp,color=ink,modifier=Modifier.weight(1f))
+                    listOf(v.fmt(),"${(w*100).toInt()}%",v?.times(w).fmt(2)).forEachIndexed {j,label->
+                        Text(label,fontFamily=mono,fontSize=14.sp,color=if(j==2) ink else muted,modifier=Modifier.weight(1f),
+                            textAlign=androidx.compose.ui.text.style.TextAlign.End)
+                    }
+                }
+            }
+            Line()
+            if(weights[3]>0) {
+                Head("脂肪超标怎么扣")
+                if(available) {
+                    val high=d.plan.high[3]*r.fraction
+                    val fat=r.scored[3]!!
+                    val gap=if(fat>high) "，超出 "+((fat/high-1)*100).fmt()+"%" else ""
+                    Text("摄入 ${fat.fmt()} g，上限 ${high.fmt()} g$gap",fontSize=14.sp,color=ink)
+                }
+                Text("超出 10% 得 95 分，超出 20% 得 50 分，超出 30% 得 5 分。低于下限时按普通偏差扣分。",fontSize=14.sp)
+            }
+            Head("分餐与收盘")
+            Text("每餐单独评分，盘中看最近一餐。热量偏离区间 10% 得 97 分，20% 得 94 分。收盘按全天总量重算，包含加餐，不累加单餐扣分。",fontSize=14.sp)
+            Head("从分数到涨跌")
+            Text("匹配分按表中权重相加。热量、脂肪或最弱项的匹配分过低时，减脂和增肌指数可能转跌。额外运动不改变饮食分。单餐饮食涨跌最多 1.5%，全天上限为 ±10%。",fontSize=14.sp)
+            Note("红涨绿跌，未结算的往日持平。前为上一周期收盘，量为摄入热量，振为高低差占前收的比例。模拟行情不计入个人复盘。指数只表示计划匹配情况。",Modifier.padding(top=10.dp))
+        }
     },confirmButton={TextButton(onClick={info=false}){Text("知道了")}})
 }
 

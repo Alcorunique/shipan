@@ -79,7 +79,11 @@ class MarketModel(private val app:Application):AndroidViewModel(app) {
     fun body()=Body(age,height,currentWeight.ifBlank {
         if(demo) "" else days.lastOrNull {it.weight!=null && !it.seeded}?.weight?.toString().orEmpty()
     },sex,activity)
-    fun updateBody(b:Body) {
+    var startWeight by mutableStateOf(prefs.getString("goalStart","").orEmpty())
+        private set
+    fun updateBody(b:Body,target:String=targetWeight) {
+        startWeight=goalBaseline(startWeight,targetWeight,target,b.weight)
+        targetWeight=target
         age=b.age; height=b.height; currentWeight=b.weight; sex=b.sex; activity=b.activity
         settings()
     }
@@ -96,7 +100,9 @@ class MarketModel(private val app:Application):AndroidViewModel(app) {
         prefs.edit().putBoolean("averageView",average).apply()
     }
     var selected by mutableStateOf(today)
-    var demo by mutableStateOf(prefs.getBoolean("demo",true))
+    var initialized by mutableStateOf(prefs.getBoolean("profileReady",false))
+        private set
+    var demo by mutableStateOf(initialized && prefs.getBoolean("demo",false))
         private set
     var light by mutableStateOf(prefs.getBoolean("paperTheme3",false))
     var endpoint by mutableStateOf(prefs.getString("url","").orEmpty())
@@ -120,6 +126,7 @@ class MarketModel(private val app:Application):AndroidViewModel(app) {
             .putInt("defaultIndex",defaultIndex).putInt("defaultPeriod",defaultPeriod)
             .putInt("maMask",maMask).putBoolean("macd",showMacd)
             .putString("nickname",nickname).putString("height",height)
+            .putBoolean("profileReady",initialized).putString("goalStart",startWeight)
             .putString("currentWeight",currentWeight).putInt("sex",sex).putInt("activity",activity)
             .putString("age",age).putString("targetWeight",targetWeight)
             .putString("start$book",anchor.toString())
@@ -183,8 +190,17 @@ class MarketModel(private val app:Application):AndroidViewModel(app) {
         days=(days.filterNot { it.date==d.date } + entry).sortedBy { it.date }
         done()
     }
-    fun setPlan(p:Plan,start:LocalDate,done:()->Unit)=runIo("计划未能保存") {
-        val first=day(start).copy(plan=p)
+    fun begin(b:Body,target:String,p:Plan,from:LocalDate) {
+        if(demo || !b.complete() || !validGoal(target)) return
+        setPlan(p,from,b.weight.toDouble()) {
+            initialized=true
+            updateBody(b,target)
+            marketIndex=defaultIndex
+        }
+    }
+    fun setPlan(p:Plan,start:LocalDate,initialKg:Double?=null,done:()->Unit)=runIo("计划未能保存") {
+        val existing=day(start)
+        val first=existing.copy(plan=p,weight=existing.weight?:initialKg)
         withContext(Dispatchers.IO) {
             dao.put(listOf(planRow(start,p)) + if(start==today) listOf(row(first)) else emptyList())
         }

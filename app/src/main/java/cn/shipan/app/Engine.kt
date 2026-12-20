@@ -11,12 +11,13 @@ private fun scoreParts(plan: Plan, totals: List<Double?>, fraction: Double): Lis
         if (low <= 0.0 || high < low) return null
         val boundary = x.coerceIn(low,high)
         val deviation = kotlin.math.abs(x-boundary) / boundary
-        // Energy estimates get a wider, gentler shoulder. Both curves reach zero at 100% error.
+        // Energy estimates get a wider, gentler shoulder. Only excess fat has the steeper penalty.
         when {
             deviation < 1e-10 -> 100.0
             i == 0 && deviation <= .20 -> 100.0 - deviation * 30.0
             i == 0 -> (94.0 * (1.0 - deviation) / .80).coerceIn(0.0,94.0)
             deviation <= .10 -> 100.0 - deviation * 50.0
+            i == 3 && x > high -> (95.0 - (deviation - .10) * 450.0).coerceIn(0.0,95.0)
             else -> (95.0 * (1.0 - deviation) / .90).coerceIn(0.0,95.0)
         }
     }
@@ -69,10 +70,15 @@ fun indexTitle(metric: Int) = when(metric) {
 }
 fun indexWeights(metric: Int) = when(metric) {
     STATUS -> listOf(.25,.25,.25,.25)
-    4 -> listOf(.50,.25,.10,.15)
-    5 -> listOf(.25,.45,.20,.10)
+    4 -> listOf(.35,.25,.10,.30)
+    5 -> listOf(.20,.45,.15,.20)
     else -> List(4) { if(it == metric) 1.0 else 0.0 }
 }
+fun weightedMatch(parts:List<Double?>,metric:Int):Double? {
+    if(parts.size!=metrics.size || parts.any {it==null}) return null
+    return indexWeights(metric).mapIndexed { i,w->w*parts[i]!! }.sum()
+}
+
 // Chart reports use 1 unit = 40 displayed points, including cumulative indices.
 const val STATUS = -2
 const val POINTS_PER_UNIT = 40

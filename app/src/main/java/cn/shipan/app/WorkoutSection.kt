@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.sp
 @Composable fun WorkoutSection(vm:MarketModel,day:Day) {
     var editing by rememberSaveable(day.date,vm.book) {mutableIntStateOf(-2)}
     Head("运动记录","＋ 记运动") {editing=-1}
-    if(day.workouts.isEmpty()) Note("额外运动每 10 分钟加 0.10 个百分点，全天最多加 0.60。")
+    if(day.workouts.isEmpty()) Note("还没有运动记录。")
     else {
         day.workouts.forEachIndexed { index,w ->
             Row(Modifier.fillMaxWidth().clickable {editing=index}.padding(vertical=9.dp),
@@ -27,8 +27,7 @@ import androidx.compose.ui.unit.sp
                 Text("${w.kcal} kcal  ›",fontFamily=mono,fontSize=14.sp)
             }
         }
-        Note("额外消耗 ${day.extraKcal} kcal  ·  运动奖励 +${(day.activityBonus*100).fmt(2)} 个百分点")
-        if(day.activityBonus>0) Note("计入个人状态、减脂和增肌指数，有餐次评分后生效，涨停封顶。")
+        Note("合计 ${day.workouts.sumOf { it.minutes }} 分钟  ·  额外消耗 ${day.extraKcal} kcal")
     }
     Spacer(Modifier.height(10.dp))
     Line()
@@ -76,16 +75,14 @@ import androidx.compose.ui.unit.sp
                     if(kind!=3) Note(if(kcal==null) "请填写体重和运动时长，也可手填净消耗。" else
                         "净消耗约 $kcal kcal，按成人活动强度估算。")
                     Tabs(listOf("额外运动","已算入日常"),if(extra) 0 else 1){extra=it==0}
-                    Note("额外运动按分钟加分，最多计 60 分钟。已算入日常或未填时长的运动只记录。")
+                    Note("平时活动量已包含的运动，选「已算入日常」。")
                 }
                 if(ok) {
                     Line()
-                    Text("全天运动奖励  +${(updated.activityBonus*100).fmt(2)} 个百分点",fontWeight=FontWeight.Bold,fontSize=15.sp)
-                    Note("餐次评分与热量目标不变，全天涨幅上限 10%。")
                     Text("个人状态  "+projection.delta.pointDelta()+" 点",color=tint(projection.delta),fontSize=14.sp)
                     Text("较前收  "+projection.percent.pctText(),color=tint(projection.percent),fontSize=14.sp)
                     if(projection.final!=null) Text("预计收盘  "+projection.closingPercent.pctText(),color=tint(projection.closingPercent),fontSize=14.sp)
-                    else Note(if(day.date<vm.today) "往日未收盘沿用前收。" else "有餐次评分后加分，收盘只计一次。")
+                    else Note(if(day.date<vm.today) "往日未收盘沿用前收。" else "餐次记录完整后可查看预计收盘。")
                 } else Note("请检查时长和消耗，全天累计时长不得超过 1440 分钟。")
                 if(old!=null && !remove) TextButton(onClick={remove=true}) {Text("删除这条记录")}
             }

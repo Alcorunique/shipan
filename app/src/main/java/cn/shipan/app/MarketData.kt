@@ -39,19 +39,20 @@ private fun settle(open:Double, rate:Double):Double {
 
 fun marketRate(score:Double,parts:List<Double?>,metric:Int):Double {
     require(metric in indices)
-    val weighted=indexWeights(metric).mapIndexed { i,w-> w*(parts[i]?:return 0.0) }.sum()
+    val weighted=weightedMatch(parts,metric) ?: return 0.0
     val quality=when(metric) {
         STATUS -> earnedPoints(score,parts).let { it / if(it<0) 30.0 else 40.0 }
         in 0..3 -> (weighted-82)/18
         else -> {
             val goal=(weighted-78)/22
             val weakest=(parts.filterNotNull().min()-55)/45
-            minOf(goal,(parts[0]!!-82)/18,.8*weakest+.2*goal)
+            minOf(goal,(parts[0]!!-82)/18,.8*weakest+.2*goal,(parts[3]!!-60)/40)
         }
     }
     // Keep routine swings modest. A large shortfall or excess can hit limit down.
     val severity=when(metric) {
         in 0..3 -> weighted
+        4,5 -> minOf(weighted,parts[0]!!,40.0+.6*parts[3]!!)
         else -> minOf(weighted,parts[0]!!)
     }
     val stress=((65.0-severity)/50.0).coerceIn(0.0,1.0)
