@@ -1,0 +1,21 @@
+local.properties
+.gradle/
+.kotlin/
+.idea/
+**/build/
+*.log
+*.jks
+*.keystore
+*.iml
+.work/
+.env
+
+# Local deliverables and credentials
+/交付/
+*.apk
+*.aab
+.env.*
+*.p12
+*.pem
+key.properties
+keystore.properties
