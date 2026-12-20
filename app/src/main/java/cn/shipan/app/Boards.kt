@@ -134,7 +134,7 @@ fun snapshot(vm:MarketModel,id:Int):Snapshot {
             }
             Row(verticalAlignment=Alignment.CenterVertically) {
                 if(vm.market.at(d.date,STATUS).sample) Note("模拟行情") else if(d.meals.isEmpty()) Note("未记餐 · 持平") else Note("较前收")
-                Note(if(screen==2) "   ·   状态指数较上次结算" else if(d.closed) "   ·   全天目标" else "   ·   阶段目标")
+                Note(if(screen==2) "   ·   状态指数较上次结算" else if(d.closed) "   ·   全天目标" else "   ·   分餐评分")
             }
             if(screen==1) {
                 if(indices.isNotEmpty()) {
@@ -156,7 +156,7 @@ fun snapshot(vm:MarketModel,id:Int):Snapshot {
                             val item=sectors[row*2+col]
                             val i=item.index
                             val c=tint(item.delta)
-                            val strength=(abs(item.delta?:0.0)/.5).coerceIn(0.0,1.0).toFloat()
+                            val strength=sqrt(abs(item.percent?:0.0)/10.0).coerceIn(0.0,1.0).toFloat()
                             val cell=androidx.compose.ui.graphics.lerp(c,Color.Black,.37f-strength*.3f)
                             Column(Modifier.weight(1f).background(cell)
                                 .clickable { open(i) }.padding(10.dp)) {

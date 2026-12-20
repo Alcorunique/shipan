@@ -9,47 +9,56 @@ private fun scoreParts(plan: Plan, totals: List<Double?>, fraction: Double): Lis
         val low = plan.low[i] * fraction
         val high = plan.high[i] * fraction
         if (low <= 0.0 || high < low) return null
+        val boundary = x.coerceIn(low,high)
+        val deviation = kotlin.math.abs(x-boundary) / boundary
+        // Energy estimates get a wider, gentler shoulder. Both curves reach zero at 100% error.
         when {
-            x < low -> 100.0 * x / low
-            x > high -> 100.0 * (2.0 - x / high)
-            else -> 100.0
-        }.coerceIn(0.0, 100.0)
+            deviation < 1e-10 -> 100.0
+            i == 0 && deviation <= .20 -> 100.0 - deviation * 30.0
+            i == 0 -> (94.0 * (1.0 - deviation) / .80).coerceIn(0.0,94.0)
+            deviation <= .10 -> 100.0 - deviation * 50.0
+            else -> (95.0 * (1.0 - deviation) / .90).coerceIn(0.0,95.0)
+        }
     }
 }
 
 private fun indexOfParts(parts: List<Double>) = (parts.average() * 10).roundToInt() / 10.0
 
-/** Replaying the ordered meal log also recalculates every point after an edit. */
+// An unweighted snack contributes to the daily totals only.
+private fun List<Meal>.intake():List<Double?> = metrics.indices.map { i ->
+    var total=0.0
+    for(meal in this) if(!meal.skipped) for(food in meal.foods) {
+        total += food.values.getOrNull(i) ?: return@map null
+    }
+    total
+}
+
 fun evaluate(day: Day): Report {
     val missing = List<Double?>(metrics.size) { null }
-    val totals = MutableList<Double?>(metrics.size) { 0.0 }
-    val points = mutableListOf<Point>()
-    val checked = mutableSetOf<Int>()
-    var percent = 0
-    for (meal in day.meals) {
-        if (!meal.skipped && meal.foods.isEmpty()) continue
-        if (checked.add(meal.slot)) percent += day.plan.ratios[meal.slot]
-        if (!meal.skipped) {
-            for (food in meal.foods) {
-                for (i in metrics.indices) {
-                    val amount = food.values.getOrNull(i)
-                    // An unknown nutrient makes only that running total unknown.
-                    totals[i] = if (amount == null) null else totals[i]?.plus(amount)
-                }
-            }
-        }
-        val parts = scoreParts(day.plan, totals, percent / 100.0) ?: continue
-        points += Point(meal.slot, indexOfParts(parts), parts)
+    val meals=day.meals.filter {it.skipped || it.foods.isNotEmpty()}.sortedBy {it.slot}
+    if(meals.isEmpty()) return Report(missing,missing,null,emptyList(),null,0.0)
+    val plan=day.plan
+    val totals=meals.intake()
+    val points=meals.mapNotNull { meal ->
+        val ratio=day.plan.ratios[meal.slot]/100.0
+        val parts=scoreParts(plan,listOf(meal).intake(),ratio) ?: return@mapNotNull null
+        Point(meal.slot,indexOfParts(parts),parts)
     }
-    if (checked.isEmpty()) return Report(missing, missing, null, emptyList(), null, 0.0)
-
-    val fraction = if (day.closed) 1.0 else percent / 100.0
-    val parts = scoreParts(day.plan, totals, fraction)
-        ?: return Report(totals, missing, null, points, null, fraction)
-    val close = indexOfParts(parts)
-    val values = points.map { it.score } + close
-    val bar = Bar(day.date, values.first(), values.maxOrNull()!!, values.minOrNull()!!, close)
-    return Report(totals, parts, close, points, bar, fraction)
+    val active=if(day.closed) null else meals.lastOrNull {day.plan.ratios[it.slot]>0}
+    val fraction=if(day.closed) 1.0 else active?.let {day.plan.ratios[it.slot]/100.0}?:0.0
+    val intake=if(day.closed) totals else active?.let {listOf(it).intake()}?:missing
+    val parts=scoreParts(plan,intake,fraction)
+        ?: return Report(totals,missing,null,points,null,fraction,scored=intake,slot=active?.slot)
+    val close=indexOfParts(parts)
+    val values=points.map {it.score}+close
+    val bar=Bar(day.date,values.first(),values.max(),values.min(),close)
+    // Only full-day totals determine the settlement, regardless of meal allocation.
+    val precision=if(day.closed && parts.all { it==100.0 }) metrics.indices.minOf { i ->
+        val center=(plan.low[i]+plan.high[i])/2
+        val deviation=kotlin.math.abs(totals[i]!!/center-1)
+        ((.03-deviation)/.02).coerceIn(0.0,1.0)
+    } else 0.0
+    return Report(totals,parts,close,points,bar,fraction,precision,intake,active?.slot,day.activityBonus)
 }
 
 fun indexTitle(metric: Int) = when(metric) {
@@ -93,9 +102,9 @@ fun carryForward(samples: List<Double?>): List<Double?> {
 fun earnedPoints(balance: Double, parts: List<Double?>): Double {
     val energy = parts[0] ?: return 0.0
     val weakest = parts.map { it ?: return 0.0 }.min()
-    val overall = (balance - 80.0) * 2.0
-    val energyLimit = if (energy >= 95.0) (energy - 95.0) * 8.0 else (energy - 95.0) * 2.0
-    val nutrientLimit = (weakest - 65.0) * 1.2
+    val overall = (balance - 75.0) * 1.6
+    val energyLimit = (energy - 82.0) * (40.0 / 18.0)
+    val nutrientLimit = (weakest - 55.0) * (40.0 / 45.0)
     val points = minOf(overall, energyLimit, nutrientLimit).coerceIn(-30.0, 40.0)
     return (points * 100).roundToInt() / 100.0
 }
@@ -114,6 +123,6 @@ fun nextIdea(day: Day, history: List<Day>): Meal? {
     return history.asReversed().asSequence().filter { it.date < day.date }.take(30)
         .flatMap { it.meals.asSequence() }.filter { it.slot == slot && !it.skipped }
         .mapNotNull { meal ->
-            evaluate(day.copy(meals = day.meals + meal)).score?.let { it to meal }
+            evaluate(day.copy(meals = listOf(meal))).score?.let { it to meal }
         }.maxByOrNull { it.first }?.second
 }

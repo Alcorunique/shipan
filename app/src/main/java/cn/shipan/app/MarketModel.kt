@@ -23,14 +23,16 @@ private fun JSONObject.plan():Plan {
         p.ratios.size==4 && p.ratios.all { it in 0..100 } && p.ratios.sum()==100)
     return p
 }
-private fun Day.json() = JSONObject().put("date", date).put("plan", plan.json()).put("closed",closed)
+internal fun Day.json() = JSONObject().put("date", date.toString()).put("plan", plan.json()).put("closed",closed)
+    .put("workouts",JSONArray(workouts.map { w -> JSONObject().put("kind",w.kind).put("minutes",w.minutes)
+        .put("kcal",w.kcal).put("extra",w.extra) }))
     .put("seeded",seeded).put("weight",weight).put("meals",JSONArray(meals.map { meal ->
         JSONObject().put("slot",meal.slot).put("skipped",meal.skipped).put("foods",JSONArray(meal.foods.map { f ->
             JSONObject().put("name",f.name).put("grams",f.grams).put("source",f.source)
                 .put("values",JSONArray().apply { f.values.forEach { put(it ?: JSONObject.NULL) } })
         }))
     }))
-private fun JSONObject.day():Day {
+internal fun JSONObject.day():Day {
     val meals = getJSONArray("meals").run { ls { i ->
         val m=getJSONObject(i)
         val foods=m.getJSONArray("foods").run { ls { j ->
@@ -47,11 +49,16 @@ private fun JSONObject.day():Day {
     } }
     require(meals.distinctBy { it.slot }.size==meals.size)
     val weight=if(isNull("weight")) null else getDouble("weight").also { require(it in 0.1..1500.0) }
-    return Day(LocalDate.parse(getString("date")),getJSONObject("plan").plan(),meals,getBoolean("closed"),weight,optBoolean("seeded",false))
+    val workouts=if(!has("workouts")) emptyList() else getJSONArray("workouts").run {
+        require(length()<=100)
+        ls { i-> getJSONObject(i).run { Workout(getInt("kind"),getInt("minutes"),getInt("kcal"),getBoolean("extra")) } }
+    }
+    require(workouts.sumOf {it.minutes}<=1440 && workouts.sumOf {it.kcal}<=20000)
+    return Day(LocalDate.parse(getString("date")),getJSONObject("plan").plan(),meals,getBoolean("closed"),weight,optBoolean("seeded",false),workouts)
         .also { require(!it.closed || it.ready()) }
 }
 fun Day.ready() = plan.ratios.indices.all { i -> plan.ratios[i]==0 || meals.any { it.slot==i } } &&
-    evaluate(copy(closed=false)).score!=null
+    evaluate(copy(closed=true)).score!=null
 
 class MarketModel(private val app:Application):AndroidViewModel(app) {
     private val prefs=app.getSharedPreferences("settings",0)
@@ -66,6 +73,16 @@ class MarketModel(private val app:Application):AndroidViewModel(app) {
     var showMacd by mutableStateOf(prefs.getBoolean("macd",true))
     var nickname by mutableStateOf(prefs.getString("nickname","").orEmpty())
     var height by mutableStateOf(prefs.getString("height","").orEmpty())
+    var currentWeight by mutableStateOf(prefs.getString("currentWeight","").orEmpty())
+    var sex by mutableIntStateOf(prefs.getInt("sex",-1))
+    var activity by mutableIntStateOf(prefs.getInt("activity",-1))
+    fun body()=Body(age,height,currentWeight.ifBlank {
+        if(demo) "" else days.lastOrNull {it.weight!=null && !it.seeded}?.weight?.toString().orEmpty()
+    },sex,activity)
+    fun updateBody(b:Body) {
+        age=b.age; height=b.height; currentWeight=b.weight; sex=b.sex; activity=b.activity
+        settings()
+    }
     var age by mutableStateOf(prefs.getString("age","").orEmpty())
     var targetWeight by mutableStateOf(prefs.getString("targetWeight","").orEmpty())
     val ai=DeepSeek(app)
@@ -103,6 +120,7 @@ class MarketModel(private val app:Application):AndroidViewModel(app) {
             .putInt("defaultIndex",defaultIndex).putInt("defaultPeriod",defaultPeriod)
             .putInt("maMask",maMask).putBoolean("macd",showMacd)
             .putString("nickname",nickname).putString("height",height)
+            .putString("currentWeight",currentWeight).putInt("sex",sex).putInt("activity",activity)
             .putString("age",age).putString("targetWeight",targetWeight)
             .putString("start$book",anchor.toString())
             .putString("url",endpoint).putString("stars",favorites).apply()

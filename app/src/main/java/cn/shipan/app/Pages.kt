@@ -101,7 +101,10 @@ import kotlinx.coroutines.*
             OutlinedTextField(value,{value=it},singleLine=true,label={Text("千克（kg）")},
                 keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
         },confirmButton={TextButton(enabled=n!=null && n in 0.1..1500.0,onClick={
-            vm.save(d.copy(weight=n)){weight=false;select(4)}
+            vm.save(d.copy(weight=n)){
+                if(!vm.demo) vm.updateBody(vm.body().copy(weight=n.toString()))
+                weight=false;select(4)
+            }
         }){Text("保存")}},dismissButton={TextButton(onClick={weight=false}){Text("取消")}})
     }
     food?.let { f->
@@ -156,18 +159,18 @@ import kotlinx.coroutines.*
         @Composable fun cell(date:LocalDate,modifier:Modifier) {
             val e=byDate[date]
             val score=if(e?.closed==true) settled.at(date,STATUS).close else null
-            val gain=if(score==null) null else settled.at(date,STATUS).delta?.times(POINTS_PER_UNIT)
+            val gain=if(score==null) null else settled.at(date,STATUS).percent
             val mapColor=tint(gain)
             val active=date in start..minOf(vm.today,end)
             val chosen=d.date==date
             val shape=RoundedCornerShape(if(annual) 2.dp else 6.dp)
-            val bg=if(gain==null) Color.Transparent else mapColor.copy(alpha=.16f+.78f*(abs(gain)/18).toFloat().coerceIn(0f,1f))
+            val bg=if(gain==null) Color.Transparent else mapColor.copy(alpha=.16f+.78f*(sqrt(abs(gain)/10.0)).toFloat().coerceIn(0f,1f))
             Box(modifier.padding(if(annual) 1.dp else 2.dp).clip(shape)
                 .background(if(active) bg else Color.Transparent)
                 .border(if(chosen) 2.dp else 0.6.dp,when {chosen->accent;active->grid;else->Color.Transparent},shape)
                 .clickable(enabled=active){vm.selected=date},contentAlignment=Alignment.Center) {
                 if(!annual && date in start..end) {
-                    Text(date.dayOfMonth.toString(),color=if(!active) muted.copy(.4f) else if(gain!=null && abs(gain)>25 && vm.light) Color.White else ink,
+                    Text(date.dayOfMonth.toString(),color=if(!active) muted.copy(.4f) else if(gain!=null && abs(gain)>5 && vm.light) Color.White else ink,
                         fontSize=13.sp,fontFamily=mono)
                 }
                 if(active && score==null && !e?.meals.isNullOrEmpty()) Box(Modifier.align(Alignment.BottomCenter)
@@ -198,7 +201,7 @@ import kotlinx.coroutines.*
         if(r.score!=null) {
             val best=r.parts.indices.maxBy { r.parts[it]!! }
             val worst=r.parts.indices.minBy { r.parts[it]!! }
-            val high=r.totals[worst]!!>d.plan.high[worst]*r.fraction
+            val high=r.scored[worst]!!>d.plan.high[worst]*r.fraction
             val good=r.parts[worst]==100.0
             val suggestion=if(good) "下次可复用今天的搭配，按实际份量调整。" else if(high)
                 "下次记餐时先核对${metrics[worst]}较高的食物份量和配料。" else listOf("核对是否漏记饮料、主食或烹饪用油。",
@@ -207,11 +210,12 @@ import kotlinx.coroutines.*
                 if(good) "四项都在当前目标区间。" else "${metrics[worst]}偏离最多，${if(high) "高于上限" else "低于下限"}。",
                 suggestion)
             Column(Modifier.padding(vertical=10.dp).fillMaxWidth().background(panel,RoundedCornerShape(10.dp)).padding(14.dp)) {
-                Note("本地规则分析 · ${if(d.closed) "全天目标" else "阶段目标"}")
+                Note("本地规则分析 · ${if(d.closed) "全天目标" else slots[r.slot!!]+"目标"}")
                 lines.forEachIndexed { i,s->Text("0${i+1}    $s",fontSize=14.sp,lineHeight=20.sp,modifier=Modifier.padding(top=9.dp)) }
             }
             Note(r.points.joinToString("  →  "){slots[it.slot]+" "+it.score.fmt()+" 分"})
         } else Note("记录并核对餐次后，这里会显示分项分析和用餐建议。")
+        WorkoutSection(vm,d)
         MealList(vm,d,edit)
         Spacer(Modifier.height(16.dp))
     }
@@ -291,17 +295,21 @@ internal fun reviewSummary(days:List<Day>,label:String,question:String):String {
     val reports=days.map {it to evaluate(it)}
     return buildString {
         appendLine("$label，共 ${days.size} 天。$question")
+        val exercise=days.flatMap {it.workouts}
+        if(exercise.isNotEmpty()) appendLine("共运动 ${exercise.sumOf {it.minutes}} 分钟，额外活动 ${days.sumOf {it.extraKcal}} kcal。运动单独奖励，不改变饮食目标，请勿用消耗量抵扣摄入。")
         appendLine("目标模式 "+days.groupingBy {it.plan.mode}.eachCount().entries.joinToString("、"){"${it.key} ${it.value} 天"})
         for(i in metrics.indices) {
-            val valid=reports.filter {it.second.totals[i]!=null && it.second.fraction>0}
-            val low=valid.count {(d,r)->r.totals[i]!!<d.plan.low[i]*r.fraction}
-            val high=valid.count {(d,r)->r.totals[i]!!>d.plan.high[i]*r.fraction}
-            val mean=valid.takeIf {it.isNotEmpty()}?.map {it.second.totals[i]!!}?.average()
+            val valid=reports.filter {it.second.scored[i]!=null && it.second.fraction>0}
+            val low=valid.count {(d,r)->r.scored[i]!!<d.plan.low[i]*r.fraction}
+            val high=valid.count {(d,r)->r.scored[i]!!>d.plan.high[i]*r.fraction}
+            val mean=valid.takeIf {it.isNotEmpty()}?.map {it.second.scored[i]!!}?.average()
             appendLine("${metrics[i]}均值 ${mean.fmt()} ${unitOf(i)}，有效${valid.size}天，低于计划${low}天，高于计划${high}天。")
         }
         slots.indices.forEach {i->
             val meals=days.flatMap {it.meals}.filter {it.slot==i && !it.skipped}
             val kcal=meals.filter {m->m.foods.all {it.values[0]!=null}}.map {m->m.foods.sumOf {it.values[0]!!}}
+            val scores=reports.mapNotNull { (_,r)->r.points.firstOrNull {it.slot==i}?.score }
+            if(scores.isNotEmpty()) appendLine("${slots[i]}独立评分均值 ${scores.average().fmt()} 分。")
             if(kcal.isNotEmpty()) appendLine("${slots[i]}记录${kcal.size}次，平均${kcal.average().fmt(0)}千卡。")
         }
     }
@@ -312,7 +320,7 @@ internal fun reviewSummary(days:List<Day>,label:String,question:String):String {
     var mode by rememberSaveable {mutableIntStateOf(1)}
     var topic by rememberSaveable {mutableIntStateOf(0)}
     val sample=if(mode==0) listOf(d).filter {it.meals.isNotEmpty()} else records
-    val title=if(mode==0) d.date.toString()+if(d.closed) " 已收盘" else " 未收盘，仅按阶段目标分析" else "$start 至 $end 已收盘记录"
+    val title=if(mode==0) d.date.toString()+if(d.closed) " 已收盘" else " 未收盘，营养均值仅按最近有占比的餐次计算" else "$start 至 $end 已收盘记录"
     val question=listOf("找出最影响达标的因素。","重点分析蛋白质与其他营养的匹配。","分析三餐和加餐的热量分布。")[topic]
     val data=remember(sample,title,question) {reviewSummary(sample,title,question)}
     key(data,vm.book) {

@@ -33,7 +33,7 @@ class EngineTest {
     }
     @Test fun incompleteDaysDoNotSettleAndEditsReplaceTheOldGain() {
         val preview=closed(1,25.0).copy(closed=false)
-        val days=listOf(closed(0,100.0),preview,Day(date.plusDays(2)),closed(4,85.0))
+        val days=listOf(closed(0,100.0),preview,Day(date.plusDays(2)),closed(4,60.0))
         fun quotes(input:List<Day>)=MarketData(input,date.plusDays(4),date,false).daily(STATUS).takeLast(5)
         val history=quotes(days)
         assertEquals(history[0].close,history[3].held)
@@ -45,18 +45,18 @@ class EngineTest {
     }
     @Test fun rewardsDistinguishBalanceFromOverOrUnderEating() {
         assertEquals(40.0,earnedPoints(100.0,List(4){100.0}),0.0)
-        assertEquals(0.0,earnedPoints(98.8,listOf(95.0,100.0,100.0,100.0)),0.0)
+        assertTrue(earnedPoints(98.8,listOf(95.0,100.0,100.0,100.0))>0.0)
         assertEquals(-30.0,earnedPoints(0.0,List(4){0.0}),0.0)
         assertEquals(1000.0,marketReport(closed(0,250.0),STATUS,25.0).score!!*40,0.0)
-        assertTrue(marketReport(closed(0,250.0),STATUS,75.0).score!!*40 in 2955.0..2957.0)
+        assertTrue(marketReport(closed(0,250.0),STATUS,75.0).score!!*40 ==2700.0)
         fun testGain(kcal:Double,protein:Double=110.0)=evaluate(day(
             Meal(0,listOf(Food("测试",100.0,listOf(kcal,protein,110.0,110.0))))
         ).copy(closed=true)).gain()!!
-        assertTrue(testGain(130.0)<0)
-        assertTrue(testGain(90.0)<0)
+        assertTrue(testGain(130.0)>0)
+        assertTrue(testGain(90.0)>0.0)
         assertTrue(testGain(110.0,50.0)<0)
         assertTrue(testGain(120.0)>0)
-        assertTrue(testGain(125.0)<testGain(121.0))
+        assertTrue(testGain(125.0)<testGain(121.0) && testGain(135.0)>0 && testGain(170.0)<0)
     }
     @Test fun editsChangeProjectedStatusButCannotAwardPointsBeforeClose() {
         val demo=extendedDemo(date)
@@ -66,8 +66,8 @@ class EngineTest {
         val history=MarketData(demo,date,date,true).at(date,STATUS)
         val editedHistory=MarketData(demo.dropLast(1)+edited,date,date,true).at(date,STATUS)
         assertEquals(history.base,editedHistory.base)
-        assertTrue(history.percent!!<0.0)
-        assertTrue(editedHistory.percent!!>0.0)
+        assertEquals(history.percent,editedHistory.percent)
+        assertNotEquals(history.kcal,editedHistory.kcal)
         assertTrue(demo.filter { it.closed }.mapNotNull { evaluate(it).gain() }.distinct().size>15)
     }
     @Test fun simulatedHistoryIsReproducibleAndRespectsExistingEntries() {
@@ -129,16 +129,16 @@ class EngineTest {
     @Test fun scoreCoversBothSidesOfRangeAndRoundsOnlyTheIndex() {
         val item = Food("测试餐", 100.0, listOf(50.0, 110.0, 150.0, 270.0))
         val report = evaluate(day(Meal(0, listOf(item))).copy(closed = true))
-        assertEquals(listOf(50.0, 100.0, 75.0, 0.0), report.parts)
-        assertEquals(56.3, report.score!!, 1e-8)
+        assertEquals(listOf(58.8, 100.0, 79.2, 0.0), report.parts.map { kotlin.math.round(it!!*10)/10 })
+        assertEquals(59.5, report.score!!, 1e-8)
     }
 
     @Test fun sameSlotDoesNotAdvanceTwiceAndSnackOnlyAddsIntake() {
         val breakfast = Meal(0, listOf(food(10.0), food(15.0)))
         val report = evaluate(day(breakfast, meal(1, 35.0), meal(3, 30.0)))
-        assertEquals(0.6, report.fraction, 1e-8)
-        assertEquals(listOf(100.0, 100.0, 75.0), report.points.map { it.score })
-        assertEquals(Bar(date, 100.0, 100.0, 75.0, 75.0), report.bar)
+        assertEquals(0.35, report.fraction, 1e-8)
+        assertEquals(listOf(100.0, 100.0), report.points.map { it.score })
+        assertEquals(Bar(date, 100.0, 100.0, 100.0, 100.0), report.bar)
     }
 
     @Test fun snackHasNoScoreUntilThereIsAPlannedShare() {
@@ -172,16 +172,16 @@ class EngineTest {
         val report = evaluate(closed(0, 25.0))
         assertEquals(1.0, report.fraction, 1e-8)
         assertEquals(1, report.points.size)
-        assertEquals(Bar(date, 100.0, 100.0, 25.0, 25.0), report.bar)
+        assertEquals(Bar(date, 100.0, 100.0, 27.1, 27.1), report.bar)
     }
 
-    @Test fun simulationEditsAndDeletionRecomputeInRecordOrder() {
+    @Test fun simulationEditsAndDeletionKeepIndependentMealOrder() {
         val original = day(meal(1, 35.0), meal(0, 25.0))
         val edited = original.copy(meals = listOf(meal(1, 14.0), original.meals.last()))
         val simulated = edited.copy(meals = edited.meals + meal(2, 41.0))
-        assertEquals(listOf(1, 0), evaluate(edited).points.map { it.slot })
-        assertEquals(listOf(40.0, 65.0), evaluate(edited).points.map { it.score })
-        assertEquals(80.0, evaluate(simulated).score!!, 1e-8)
+        assertEquals(listOf(0, 1), evaluate(edited).points.map { it.slot })
+        assertEquals(listOf(100.0, 43.4), evaluate(edited).points.map { it.score })
+        assertEquals(100.0, evaluate(simulated).score!!, 1e-8)
         assertEquals(100.0, evaluate(original).score!!, 1e-8)
         assertEquals(evaluate(edited), evaluate(simulated.copy(meals = simulated.meals.dropLast(1))))
         assertEquals(1, evaluate(edited.copy(meals = edited.meals.drop(1))).points.size)
@@ -207,7 +207,7 @@ class EngineTest {
         val before = closed(0, 80.0)
         val after = before.copy(date = date.plusDays(1), plan = plan.copy(low = List(4) { 80.0 }))
         assertEquals(100.0, evaluate(after).score!!, 1e-8)
-        assertEquals(80.0, evaluate(before).score!!, 1e-8)
+        assertEquals(86.8, evaluate(before).score!!, 1e-8)
     }
 
     @Test fun percentRequiresANonzeroBaseline() {
@@ -242,20 +242,20 @@ class EngineTest {
         assertTrue(bar.open != bar.close)
     }
 
-    @Test fun changingMilkTeaUpdatesIntradayBarCalorieShareAndDinnerSettlement() {
+    @Test fun changingUnweightedMilkTeaOnlyUpdatesCalorieShareAndSettlement() {
         val original = demoDays(date).last()
         val tea = original.meals.last().foods.single()
         val edited = original.copy(meals = original.meals.dropLast(1) +
             Meal(3, listOf(tea.scaled(250.0))))
         val before = evaluate(original)
         val after = evaluate(edited)
-        assertEquals(Bar(date, 77.0, 94.9, 77.0, 88.9), before.bar)
-        assertEquals(Bar(date, 77.0, 98.9, 77.0, 98.9), after.bar)
+        assertEquals(Bar(date, 82.1, 94.7, 82.1, 94.7), before.bar)
+        assertEquals(before.bar, after.bar)
         assertEquals(0.276, tea.values.first()!! / before.totals.first()!!, 0.0005)
         assertEquals(0.160, tea.scaled(250.0).values.first()!! / after.totals.first()!!, 0.0005)
         val dinner = Meal(2, parseFoods("米饭200克、牛肉100克、西兰花150克"))
         fun settle(day: Day) = evaluate(day.copy(meals = day.meals + dinner, closed = true))
         assertEquals(100.0, settle(original).score!!, 1e-8)
-        assertEquals(97.7, settle(edited).score!!, 1e-8)
+        assertEquals(99.1, settle(edited).score!!, 1e-8)
     }
 }

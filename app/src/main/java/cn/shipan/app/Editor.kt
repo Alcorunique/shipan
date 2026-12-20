@@ -66,15 +66,6 @@ private fun Food.canAdjustOil() = (name.any { it in "炒煎炸" } || "用油" in
 private fun Food.canAdjustSugar() = ("奶茶" in name || "糖量" in source) &&
     (values[2] ?: -1.0) >= 10.0 && (values[0] ?: -1.0) >= 40.0
 
-private fun preview(day: Day, meal: Meal): Report? {
-    if (!meal.ready()) return null
-    val updated = if (day.meals.any { it.slot == meal.slot }) {
-        day.meals.map { if (it.slot == meal.slot) meal else it }
-    } else day.meals + meal
-    val next = day.copy(meals = updated)
-    return evaluate(if (day.closed && !next.ready()) next.copy(closed = false) else next)
-}
-
 // Keep local edits across a camera activity or a configuration change. No database write here.
 private val draftSaver = Saver<List<Meal>, String>(
     save = { meals ->
@@ -137,10 +128,15 @@ fun Editor(day: Day, history: List<Day>, initialSlot: Int?, vm: MarketModel, ide
     }
     val draft = drafts[index]
     val before = remember(day) { evaluate(day) }
-    val forecasts = remember(day, drafts, slot) {
-        List(2) { candidate -> preview(day, drafts[slot * 2 + candidate]) }
+    val candidates=remember(day,drafts,slot) {
+        List(2) { i -> drafts[slot*2+i].takeIf {it.ready()}?.let {day.withMeal(it)} }
     }
+    val forecasts=remember(candidates) { candidates.map {it?.let(::evaluate)} }
+    val projections=remember(vm.market,day,candidates) { candidates.map {candidate ->
+        candidate?.let {vm.market.forecast(day,it)}
+    } }
     val after = forecasts[side]
+    val projection=projections[side]
     val opening=vm.market.editOpen(day.date,STATUS)
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var editing by remember { mutableIntStateOf(-1) }
@@ -352,7 +348,7 @@ fun Editor(day: Day, history: List<Day>, initialSlot: Int?, vm: MarketModel, ide
                     }
                 }
             }
-            if (after != null || sim) Forecast(day.plan, opening, before, if (sim) forecasts else forecasts.take(1), side)
+            if (after != null || sim) Forecast(day.plan, slot, before, if (sim) forecasts else forecasts.take(1), side, projections)
             if (original != null && !sim) {
                 TextButton(enabled = !busy, onClick = { sheet = Sheet.Delete }) {
                     Text("删除已保存的${slots[slot]}记录", color = muted)
@@ -364,10 +360,13 @@ fun Editor(day: Day, history: List<Day>, initialSlot: Int?, vm: MarketModel, ide
         Row(Modifier.fillMaxWidth().background(panel).padding(16.dp, 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                val delta = after?.project(opening,STATUS)?.minus(opening)
-                Text("状态预计 " + delta.pointDelta() + " 点",color=tint(delta?.times(POINTS_PER_UNIT)),fontSize=13.sp)
-                Hint(if (sim) "方案 "+(if (side==0) "A" else "B")+" · 个人状态" else "个人状态")
-                NumberCell("${points(before.project(opening,STATUS)?:opening)} → ${points(after?.project(opening,STATUS))}")
+                val delta=projection?.delta
+                Text("本次变化  "+delta.pointDelta()+" 点",color=tint(delta),fontSize=13.sp)
+                Text("较前收  "+projection?.percent.pctText(),color=tint(projection?.percent),fontSize=13.sp)
+                if(projection?.final!=null) Text("预计收盘  "+projection.closingPercent.pctText(),
+                    color=tint(projection.closingPercent),fontSize=13.sp)
+                else Hint(if(day.date<vm.today) "往日未收盘沿用前收" else "核对各餐后预计收盘")
+                NumberCell("${points(projection?.before?:opening)} → ${points(projection?.after)}")
             }
             Button(enabled = !busy && draft.ready(), shape = corner, onClick = { onSave(draft) }) {
                 Text(when {
@@ -520,7 +519,7 @@ private fun FollowUp(item: Food, skip: () -> Unit, apply: (Food) -> Unit) {
 }
 
 @Composable
-private fun Forecast(plan: Plan, opening: Double, before: Report, options: List<Report?>, selected: Int) {
+private fun Forecast(plan: Plan, slot:Int, before: Report, options: List<Report?>, selected: Int, projections:List<Projection?>) {
     val comparing = options.size == 2
     Block {
         Text(if (comparing) "模拟对比" else "入账预览", color = ink, fontWeight = FontWeight.Bold)
@@ -534,12 +533,25 @@ private fun Forecast(plan: Plan, opening: Double, before: Report, options: List<
         }
         HorizontalDivider(color = grid)
         val reports = listOf(before) + options
+        val ratio=plan.ratios[slot]/100.0
+        if(ratio>0) {
+            Row {
+                Text(slots[slot]+"得分",Modifier.weight(1.12f),fontSize=13.sp)
+                reports.forEach { report ->
+                    Text(report?.points?.find {it.slot==slot}?.score.fmt(),Modifier.weight(1f),
+                        color=accent,textAlign=TextAlign.End,fontSize=14.sp)
+                }
+            }
+            Hint("本餐目标 "+metrics.indices.joinToString("  ") { i ->
+                metrics[i]+(plan.low[i]*ratio).fmt(1)+"–"+(plan.high[i]*ratio).fmt(1)+unitOf(i)
+            })
+        } else Hint("本餐占比为零，只计入全天摄入和收盘。")
         Row {
             Text("个人状态",Modifier.weight(1.12f),color=ink,fontSize=12.sp)
-            reports.forEach { result ->
-                val value=result?.project(opening,STATUS)
-                val delta=value?.minus(opening)
-                Text(value.price(),Modifier.weight(1f),color=tint(delta),fontSize=13.sp,textAlign=TextAlign.End)
+            reports.forEachIndexed { i,_ ->
+                val value=if(i==0) projections.filterNotNull().firstOrNull()?.before else projections[i-1]?.after
+                Text(value.price(),Modifier.weight(1f),color=if(i==0) ink else tint(projections[i-1]?.percent),
+                    fontSize=13.sp,textAlign=TextAlign.End)
             }
         }
         for (metric in metrics.indices) {
@@ -557,14 +569,14 @@ private fun Forecast(plan: Plan, opening: Double, before: Report, options: List<
             }
         }
         HorizontalDivider(color = grid)
-        Text("分项分变化 / 全天预计剩余", color = ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text("本餐分项变化 / 全天预计剩余", color = ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         Hint("剩余按全天目标上下限计算。负数表示已超过对应界限。")
         for (i in metrics.indices) {
             Row {
                 Text(metrics[i], color = muted, fontSize = 12.sp, modifier = Modifier.width(56.dp))
                 options.forEach { option ->
                     val value = option?.totals?.get(i)
-                    val delta = option?.parts?.get(i)?.let { now -> before.parts[i]?.let { now - it } }
+                    val delta = option?.points?.find {it.slot==slot}?.parts?.get(i)?.let { now -> before.points.find {it.slot==slot}?.parts?.get(i)?.let { now - it } }
                     val color = when {
                         delta == null || abs(delta) < 0.05 -> muted
                         delta > 0 -> up

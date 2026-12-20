@@ -45,7 +45,7 @@ class MarketTest {
         for(metric in indices) {
             for(i in 0..1000) {
                 val parts=listOf(i/10.0,100.0,93.0,88.0)
-                assertTrue(abs(marketRate(parts.average(),parts,metric))<=.015)
+                assertTrue(abs(marketRate(parts.average(),parts,metric))<=.10)
             }
             val perfect=marketReport(record(now),metric,75.0)
             assertTrue(perfect.score!!>75)
@@ -67,7 +67,7 @@ class MarketTest {
                 assertTrue(bar.low<=minOf(bar.open,bar.close))
                 assertTrue(bar.high>=maxOf(bar.open,bar.close))
                 for(value in listOf(bar.low,bar.high)) {
-                    assertTrue(abs(change(value,q.base)!!) <= 1.50000001)
+                    assertTrue(abs(change(value,q.base)!!) <= 10.00000001)
                 }
             }
             val rates=daily.takeLast(days.size).map { it.percent!! }

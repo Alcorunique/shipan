@@ -453,7 +453,7 @@ private fun QuotePlot(quotes:List<Quote>,period:Int,meansOnly:Boolean,mask:Int,c
             val i = if (ticks == 1) 0 else (j.toFloat() * quotes.lastIndex / (ticks - 1)).roundToInt()
             val q = quotes[i]
             val title = when (period) {
-                0 -> if(q.sample) listOf("开盘","盘中","盘中","收盘")[q.slot!!] else slots[q.slot!!]
+                0 -> if(q.activity) "运动" else if(q.sample) listOf("开盘","盘中","盘中","收盘")[q.slot!!] else q.slot?.let { slots[it] }?:"收盘"
                 3 -> if(i==0 || i==quotes.lastIndex) "%02d/%02d".format(q.date.year%100,q.date.monthValue) else "${q.date.monthValue}月"
                 else -> q.date.stamp()
             }
@@ -503,6 +503,8 @@ private fun ChartDetails(period: Int, quote: Quote?, day: Day, wide: Boolean, me
         bar == null && quote?.held!=null -> date.stamp()+"  沿用前值 "+quote.held.price()+"，无新增收盘"
         bar == null -> "${date.stamp()}  暂无有效指数"
         period == 0 && quote.sample -> "${date.stamp()}  模拟分时  ${bar.close.price()} 点"
+        period == 0 && quote.activity -> "${date.stamp()}  运动加分后  ${bar.close.price()} 点"
+        period == 0 && quote.slot==null -> "${date.stamp()}  全天收盘  ${bar.close.price()} 点"
         period == 0 -> "${date.stamp()}  ${slots[quote.slot!!]}后 ${bar.close.price()} 点"
         else -> {
             val last = if (period == 1 && !day.closed) "暂" else "收"
@@ -512,11 +514,16 @@ private fun ChartDetails(period: Int, quote: Quote?, day: Day, wide: Boolean, me
     Text(head, color = ink, fontSize = 11.sp, lineHeight = 17.sp,
         fontWeight = FontWeight.Medium, letterSpacing = 0.sp, modifier = Modifier.padding(top = 4.dp))
     if (bar != null && !quote.sample) {
-        val meals = day.meals.filter { period != 0 || it.slot == quote.slot }.joinToString("  ") { meal ->
+        val meals = day.meals.filter { period != 0 || quote.slot==null || it.slot == quote.slot }.joinToString("  ") { meal ->
             val content = if (meal.skipped) "已跳过" else meal.foods.joinToString("、") { it.name }
             "${slots[meal.slot]} $content"
         }
-        Text(if (period in 2..3) "最后一天 · $meals" else meals, color = muted, fontSize = 12.sp,
+        val description=when {
+            quote.activity -> "额外运动 ${day.workouts.filter {it.extra}.sumOf {it.minutes}} 分钟  ·  +${(day.activityBonus*100).fmt(2)} 个百分点"
+            period in 2..3 -> "最后一天 · $meals"
+            else -> meals
+        }
+        Text(description, color = muted, fontSize = 12.sp,
             lineHeight = 18.sp, maxLines = if (wide) 1 else 3, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
     }

@@ -172,15 +172,13 @@ fun unitOf(i:Int)=when(i){0->"kcal";4->"kg";else->"g"}
             if(vm.failure || vm.switching) {
                 if(!vm.busy) Button(onClick={vm.load()},modifier=Modifier.align(Alignment.Center)) { Text("重新读取账本") }
             } else if(!vm.demo && vm.plans.isEmpty() && vm.days.none { it.meals.isNotEmpty() }) {
-                PlanDialog(Plan(),true,{vm.load(true)},{plan,_->vm.setPlan(plan,vm.today){}},first=true)
+                PlanDialog(vm,Plan(),true,{vm.load(true)},{plan,_->vm.setPlan(plan,vm.today){}},first=true)
             } else if(edit != -2) {
                 val d=vm.day(LocalDate.parse(date))
                 BackHandler { if(!vm.busy) edit=-2 }
                 val idea=if(edit==4) nextIdea(d,vm.days) else null
                 Editor(d,vm.days,idea?.slot ?: edit.takeIf { it in 0..3 },vm,idea,{ meal ->
-                    val old=d.meals.indexOfFirst { it.slot==meal.slot }
-                    val meals=d.meals.toMutableList().apply { if(old<0) add(meal) else set(old,meal) }
-                    vm.save(d.copy(meals=meals)) {
+                    vm.save(d.withMeal(meal)) {
                         vm.selected=d.date;edit=-2;tab=0;vm.toast("已记录${slots[meal.slot]}")
                     }
                 },{slot->
