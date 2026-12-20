@@ -1,6 +1,8 @@
-# 食盘 Android 0.5.1
+# 食盘 Android 1.0.0
 
-用 K 线记录饮食计划执行情况。Android 8.0 及以上可安装测试 APK。首次使用或从旧版升级时，先填写年龄、身高、体重、性别、活动量并确认计划，随后进入个人盘。可在「我的」切换到模拟盘。个人资料和看盘偏好保存在当前设备。
+用 K 线记录饮食计划执行情况。首次使用时，先填写年龄、身高、体重、性别、活动量并确认计划，随后进入个人盘。可在「我的」切换到模拟盘。个人资料和看盘偏好保存在当前设备。
+
+从 [GitHub Releases](https://github.com/rrrjqy66/shipan-android/releases/tag/v1.0.0) 下载 `shipan-1.0.0.apk`，支持 Android 8.0 及以上。私有分发包关闭了调试功能，沿用旧版的调试证书。升级前建议在「我的」导出账本，直接覆盖安装，避免卸载丢失本地记录。
 
 | 个人状态日 K | 行情列表 | 月度复盘 |
 | --- | --- | --- |
@@ -54,5 +56,7 @@
 .\gradlew.bat testDebugUnitTest assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
+
+在原签名环境运行 `.\gradlew.bat -PinternalSigning=true testDebugUnitTest assembleRelease` 可生成私有分发包。此选项仅供内部安装，默认 release 构建不使用调试证书。签名文件不随源码发布。
 
 测试版使用调试签名。单元测试覆盖运动加分、分餐评分、收盘与预览一致性、指数重算、年度样本、均线与 MACD 持平、跨周期聚合、识别数据解析及复盘摘要。模拟器核对了安装、切换账本、看盘操作和密钥配置界面。未使用真实 DeepSeek Key 做端到端联调。

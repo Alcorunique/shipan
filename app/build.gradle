@@ -8,10 +8,21 @@ android {
         applicationId 'cn.shipan.app'
         minSdk 26
         targetSdk 36
-        versionCode 7
-        versionName '0.5.1'
+        versionCode 8
+        versionName '1.0.0'
     }
-    buildFeatures { compose true }
+    buildFeatures {
+        compose true
+        buildConfig true
+    }
+    buildTypes {
+        release {
+            // Private GitHub builds can update earlier sideloaded APKs on this machine.
+            if (project.findProperty('internalSigning') == 'true') {
+                signingConfig signingConfigs.debug
+            }
+        }
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

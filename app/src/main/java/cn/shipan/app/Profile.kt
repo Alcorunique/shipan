@@ -36,7 +36,7 @@ import kotlinx.coroutines.*
     var url by remember(vm.endpoint) { mutableStateOf(vm.endpoint) }
     val valid=url.isBlank() || runCatching { ServerRecognizer(url) }.isSuccess
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=16.dp)) {
-        PageTitle("我的","食盘  0.5.1")
+        PageTitle("我的","食盘  ${BuildConfig.VERSION_NAME}")
         Head(vm.nickname.ifBlank {"个人资料"},"编辑资料 ›"){dialog="资料"}
         val identity=listOf(vm.age to " 岁",vm.height to " cm",vm.body().weight to " kg",vm.targetWeight to " kg 目标").filter {it.first.isNotBlank()}
         Note(identity.joinToString("   "){it.first+it.second}.ifBlank {"填写身高和当前体重，可估算个人饮食目标。"})
