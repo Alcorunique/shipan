@@ -1,0 +1,61 @@
+name: Shipan mobile
+on:
+  push:
+    branches: [main, 'codex/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew :shared:testAndroidHostTest :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Shipan-Android-debug
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.gradle', 'shared/build.gradle') }}
+      - run: ./gradlew :shared:compileKotlinIosArm64 :shared:iosSimulatorArm64Test :shared:linkDebugFrameworkIosSimulatorArm64
+      - run: bash iosApp/simulator.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Shipan-iOS-simulator
+          path: |
+            iosApp/output/
+            shared/build/reports/tests/iosSimulatorArm64Test/
+          retention-days: 7
