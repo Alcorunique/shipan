@@ -124,7 +124,7 @@ import kotlinx.coroutines.*
     val r=evaluate(d)
     val byDate=remember(vm.days){vm.days.associateBy { it.date }}
     var period by rememberSaveable { mutableIntStateOf(1) }
-    val month=LocalDate(d.date.year,d.date.monthNumber,1)
+    val month=LocalDate(d.date.year,d.date.month,1)
     val start=when(period){
         0->d.date.minusDays((d.date.dayOfWeek.ordinal).toLong())
         1->month
@@ -139,7 +139,7 @@ import kotlinx.coroutines.*
         fun shift(n:Long)=when(period){0->d.date.plusWeeks(n);1->d.date.plusMonths(n);else->d.date.plusYears(n)}
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
             TextButton(onClick={vm.selected=shift(-1)}){Text("‹ 上期")}
-            Text(when(period){0->"${start.monthNumber}/${start.dayOfMonth} – ${end.monthNumber}/${end.dayOfMonth}";1->"${d.date.year} 年 ${month.monthNumber} 月";else->"${d.date.year} 年"},fontWeight=FontWeight.Bold)
+            Text(when(period){0->"${start.monthIndex}/${start.day} – ${end.monthIndex}/${end.day}";1->"${d.date.year} 年 ${month.monthIndex} 月";else->"${d.date.year} 年"},fontWeight=FontWeight.Bold)
             TextButton(onClick={vm.selected=minOf(vm.today,shift(1))},enabled=end<vm.today){Text("下期 ›")}
         }
         val mean=if(scores.isEmpty()) "—" else scores.average().price()
@@ -167,7 +167,7 @@ import kotlinx.coroutines.*
                 .border(if(chosen) 2.dp else 0.6.dp,when {chosen->accent;active->grid;else->Color.Transparent},shape)
                 .clickable(enabled=active){vm.selected=date},contentAlignment=Alignment.Center) {
                 if(!annual && date in start..end) {
-                    Text(date.dayOfMonth.toString(),color=if(!active) muted.copy(.4f) else if(gain!=null && abs(gain)>5 && vm.light) Color.White else ink,
+                    Text(date.day.toString(),color=if(!active) muted.copy(.4f) else if(gain!=null && abs(gain)>5 && vm.light) Color.White else ink,
                         fontSize=13.sp,fontFamily=mono)
                 }
                 if(active && score==null && !e?.meals.isNullOrEmpty()) Box(Modifier.align(Alignment.BottomCenter)

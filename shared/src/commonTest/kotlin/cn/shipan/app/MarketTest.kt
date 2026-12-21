@@ -121,10 +121,10 @@ class MarketTest {
         assertFalse(deepRequest("分析","周报",false).containsKey("response_format"))
         val content="""{"foods":[{"name":"米饭","grams":150,"kcal":174,"carbs":38.9,"fat":null}]}"""
         val body="""{"choices":[{"finish_reason":"stop","message":{"content":${JsonPrimitive(content)}}}]}"""
-        val food=decodeFoods(reply(body.toString()),"DeepSeek").single()
+        val food=decodeFoods(reply(body),"DeepSeek").single()
         assertEquals(listOf(174.0,null,38.9,null),food.values)
         assertEquals(150.0,food.grams,0.0)
-        assertTrue(runCatching {reply(body.toString().replace("stop","length"))}.isFailure)
+        assertTrue(runCatching {reply(body.replace("stop","length"))}.isFailure)
         assertTrue(runCatching {reply("""{"choices":[{"finish_reason":"stop","message":{"content":" "}}]}""")}.isFailure)
         assertTrue(runCatching {decodeFoods(content.replace("150","-150"),"AI")}.isFailure)
     }

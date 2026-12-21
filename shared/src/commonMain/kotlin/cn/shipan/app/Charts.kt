@@ -32,6 +32,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
@@ -243,7 +245,7 @@ fun MarketChart(vm:MarketModel,day:Day,metric:Int,info:()->Unit,settings:()->Uni
                 vm.showMacd=!vm.showMacd;vm.settings()
             }.padding(vertical=5.dp))
         }
-        val screen=with(androidx.compose.ui.platform.LocalDensity.current) { androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height.toDp().value.toInt() }
+        val screen = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp().value.toInt() }
         val macd=vm.showMacd && !line && !wide
         val bounds=when {
             large -> Modifier.weight(1f)
@@ -477,7 +479,7 @@ private fun QuotePlot(quotes:List<Quote>,period:Int,meansOnly:Boolean,mask:Int,c
             val q = quotes[i]
             val title = when (period) {
                 0 -> if(q.activity) "运动" else if(q.sample) listOf("开盘","盘中","盘中","收盘")[q.slot!!] else q.slot?.let { slots[it] }?:"收盘"
-                3 -> if(i==0 || i==quotes.lastIndex) (q.date.year%100).twoDigits()+"/"+q.date.monthNumber.twoDigits() else "${q.date.monthNumber}月"
+                3 -> if(i==0 || i==quotes.lastIndex) (q.date.year%100).twoDigits()+"/"+q.date.monthIndex.twoDigits() else "${q.date.monthIndex}月"
                 else -> q.date.stamp()
             }
             val edge = pen.measureText(title) / 2

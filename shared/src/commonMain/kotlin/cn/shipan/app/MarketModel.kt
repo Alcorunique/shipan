@@ -1,9 +1,7 @@
 package cn.shipan.app
 
 import androidx.compose.runtime.*
-
 import kotlinx.coroutines.*
-
 import kotlinx.serialization.*
 
 private class Preferences(private val host: Platform) {

@@ -9,7 +9,7 @@ val periods = listOf("分时","日K","周K","月K","五日")
 val lengths = listOf(5,10,20,30)
 fun LocalDate.bucket(period:Int) = when(period) {
     2 -> minusDays(dayOfWeek.ordinal.toLong())
-    3 -> LocalDate(year,monthNumber,1)
+    3 -> LocalDate(year,month,1)
     else -> this
 }
 
@@ -125,7 +125,7 @@ private fun seed(first:LocalDate,n:Int,metric:Int):List<Quote> {
 class MarketData(val days:List<Day>,val today:LocalDate,anchor:LocalDate,sim:Boolean) {
     private val records=days.associateBy { it.date }
     private val first=minOf(anchor,days.filterNot {it.seeded}.minOfOrNull {it.date}?:anchor)
-    private val count=if(sim) (365-(anchor.toEpochDays()-first.toEpochDays()).toLong().toInt()).coerceIn(90,365) else 365
+    private val count=if(sim) (365-(anchor.toEpochDays()-first.toEpochDays()).toInt()).coerceIn(90,365) else 365
     val start=first.minusDays(count.toLong())
     private val seedKcal=records.filterValues {it.seeded}.mapValues {evaluate(it.value).totals[0]}
     private val cache=mutableMapOf<Int,List<Quote>>()
@@ -134,7 +134,7 @@ class MarketData(val days:List<Day>,val today:LocalDate,anchor:LocalDate,sim:Boo
             seedKcal[q.date]?.let {q.copy(kcal=it)}?:q
         }
         var open=history.last().close!!
-        history+(0L..(today.toEpochDays()-first.toEpochDays()).toLong()).map { i->
+        history+(0L..(today.toEpochDays()-first.toEpochDays())).map { i->
             val date=first.plusDays(i)
             val d=records[date]
             val report=d?.let {marketReport(it,metric,open)}
@@ -145,7 +145,7 @@ class MarketData(val days:List<Day>,val today:LocalDate,anchor:LocalDate,sim:Boo
         }
     }
     fun at(date:LocalDate,metric:Int):Quote {
-        val i=(date.toEpochDays()-start.toEpochDays()).toLong().toInt()
+        val i=(date.toEpochDays()-start.toEpochDays()).toInt()
         return daily(metric).getOrNull(i)?:Quote(date,null,null)
     }
     fun open(date:LocalDate,metric:Int)=at(date,metric).base?:BASE_POINTS/POINTS_PER_UNIT

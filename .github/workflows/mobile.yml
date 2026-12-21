@@ -49,7 +49,24 @@ jobs:
         with:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.gradle', 'shared/build.gradle') }}
-      - run: ./gradlew :shared:compileKotlinIosArm64 :shared:iosSimulatorArm64Test :shared:linkDebugFrameworkIosSimulatorArm64
+      - name: Cache tested iOS framework for Swift-only changes
+        id: framework
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            shared/build/bin/iosSimulatorArm64/debugFramework
+            shared/build/reports/tests/iosSimulatorArm64Test
+          key: ios-16.4-${{ runner.arch }}-${{ hashFiles('shared/src/**', '**/*.gradle', 'gradle.properties', 'gradle/wrapper/**') }}
+      - if: steps.framework.outputs.cache-hit != 'true'
+        run: ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64 :shared:compileKotlinIosArm64 :shared:iosSimulatorArm64Test
+      - name: Preserve tested framework before Xcode integration
+        if: steps.framework.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            shared/build/bin/iosSimulatorArm64/debugFramework
+            shared/build/reports/tests/iosSimulatorArm64Test
+          key: ${{ steps.framework.outputs.cache-primary-key }}
       - run: bash iosApp/simulator.sh
       - uses: actions/upload-artifact@v4
         if: always()

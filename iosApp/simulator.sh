@@ -6,7 +6,8 @@ xcodegen generate
 mkdir -p output
 xcodebuild -project Shipan.xcodeproj -scheme Shipan -configuration Debug \
   -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-  -derivedDataPath build -arch arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
+  -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
+  SHIPAN_PREBUILT=YES FRAMEWORK_SEARCH_PATHS="$PWD/../shared/build/bin/iosSimulatorArm64/debugFramework" build
 app=build/Build/Products/Debug-iphonesimulator/Shipan.app
 test -x "$app/Shipan"
 ditto -c -k --keepParent "$app" output/Shipan-simulator.zip

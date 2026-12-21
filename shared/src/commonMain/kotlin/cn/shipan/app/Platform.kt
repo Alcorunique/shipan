@@ -14,7 +14,8 @@ fun LocalDate.plusMonths(n: Long) = plus(n, DateTimeUnit.MONTH)
 fun LocalDate.plusYears(n: Long) = plus(n, DateTimeUnit.YEAR)
 fun LocalDate.plusWeeks(n: Long) = plusDays(n * 7)
 internal fun Int.twoDigits() = toString().padStart(2,'0')
-internal fun LocalDate.stamp() = monthNumber.twoDigits()+"/"+dayOfMonth.twoDigits()
+internal val LocalDate.monthIndex get() = month.ordinal + 1
+internal fun LocalDate.stamp() = monthIndex.twoDigits()+"/"+day.twoDigits()
 
 fun Double?.fmt(d: Int = 1): String {
     if (this == null || !isFinite()) return "—"
