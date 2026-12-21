@@ -10,9 +10,13 @@
 - **iPhone，iOS 16 及以上**　开发版使用相同的 Compose 页面和 Kotlin 评分逻辑。[GitHub Actions](https://github.com/rrrjqy66/shipan/actions/workflows/mobile.yml) 生成 Apple Silicon 模拟器包及截图。真机安装需要另行签名，目前没有公开 TestFlight 邀请。
 - **开发与更新**　查看[双端维护指南](docs/mobile.md)。版本号由 [version.xcconfig](version.xcconfig) 统一管理。数据保存在本机，可用 JSON 备份在两端手动迁移。
 
+## iPhone 模拟器预览
+
 | 个人状态日 K | 行情列表 | 月度复盘 |
 | --- | --- | --- |
-| ![日 K](docs/preview/market3.png) | ![行情](docs/preview/quotes3.png) | ![复盘](docs/preview/review3.png) |
+| ![日 K](docs/ios/0.png) | ![行情](docs/ios/1.png) | ![复盘](docs/ios/3.png) |
+
+[查看全部六张 iPhone 截图](docs/mobile.md#iphone-模拟器实测) · [Android 截图](docs/preview)
 
 ## 看盘
 

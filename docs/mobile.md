@@ -24,12 +24,25 @@
 
 新增系统能力时，在 `Platform.kt` 约定接口，再分别接入 `AndroidHost` 和 `AppleHost`。修改 Android 矢量图标后，运行 `.\gradlew.bat exportAppleIcon`，把生成的 AppIcon.png 与原图标一同提交。
 
+## iPhone 模拟器实测
+
+以下为 1.0.1 的模拟器截图，使用独立的演示账本。[查看对应构建](https://github.com/rrrjqy66/shipan/actions/runs/50809263352)
+
+| 初始设置 | 大盘 | 行情 |
+| --- | --- | --- |
+| ![初始设置](ios/first.png) | ![大盘](ios/0.png) | ![行情](ios/1.png) |
+
+| 记一餐 | 复盘 | 我的 |
+| --- | --- | --- |
+| ![记餐](ios/2.png) | ![复盘](ios/3.png) | ![我的](ios/4.png) |
+
 ## 下载与安装
 
 | 产物 | 用途 |
 | --- | --- |
 | `Shipan-Android-debug` | GitHub 临时调试签名的 APK，适合测试机。与已发布版本的签名可能不同，请勿为安装它卸载有数据的旧版。 |
-| `Shipan-iOS-simulator` | Apple Silicon Mac 上的模拟器应用、首次启动和五个主页面的截图，以及 Kotlin 测试报告。Windows 可以直接查看 PNG。 |
+| `Shipan-iOS-simulator` | Apple Silicon Mac 上的模拟器应用和 Kotlin 测试报告。 |
+| `Shipan-iPhone-screens` | 首次启动和五个主页面的截图。Windows 可以直接查看 PNG。 |
 
 在原安卓签名电脑上，运行 `.\gradlew.bat -PinternalSigning=true :shared:testAndroidHostTest :app:assembleRelease`。生成的 `app/build/outputs/apk/release/app-release.apk` 延续早期内测签名，只用于内部升级。正式商店分发应单独管理发布签名。切勿把密钥库、签名证书、API Key 或真实账本提交到公开仓库。
 
