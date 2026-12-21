@@ -26,6 +26,7 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: 食盘
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_CADisableMinimumFrameDurationOnPhone: YES
+        INFOPLIST_KEY_UIRequiresFullScreen: YES
         INFOPLIST_KEY_NSPhotoLibraryUsageDescription: 选择需要识别的餐食照片
         INFOPLIST_KEY_NSCameraUsageDescription: 拍摄餐食，确认后才能上传识别
         INFOPLIST_KEY_NSMicrophoneUsageDescription: 录入本餐的食物和份量
@@ -38,6 +39,7 @@ targets:
         basedOnDependencyAnalysis: false
         script: |
           set -eu
+          if [ "${SHIPAN_PREBUILT:-NO}" = YES ]; then exit 0; fi
           cd "$SRCROOT/.."
           ./gradlew :shared:embedAndSignAppleFrameworkForXcode
 schemes:
