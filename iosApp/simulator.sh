@@ -11,6 +11,7 @@ xcodebuild -project Shipan.xcodeproj -scheme Shipan -configuration Debug \
   -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
   SHIPAN_PREBUILT=YES FRAMEWORK_SEARCH_PATHS="$PWD/../shared/build/bin/iosSimulatorArm64/debugFramework" build
 test -x "$app/Shipan"
+test "$(plutil -extract CADisableMinimumFrameDurationOnPhone raw "$app/Info.plist")" = true
 ditto -c -k --keepParent "$app" output/Shipan-simulator.zip
 if [[ "${1:-all}" == "build" ]]; then exit 0; fi
 fi
@@ -25,10 +26,14 @@ xcrun simctl bootstatus "$device"
 xcrun simctl install "$device" "$app"
 for page in first 0 1 2 3 4; do
     echo "Launching screen $page"
-    SIMCTL_CHILD_SHIPAN_PREVIEW="$page" xcrun simctl launch --terminate-running-process "$device" cn.shipan.app > build/launch.txt
+    SIMCTL_CHILD_SHIPAN_PREVIEW="$page" xcrun simctl launch --stderr="$PWD/build/$page.stderr" --terminate-running-process "$device" cn.shipan.app > build/launch.txt
     launch=$(cat build/launch.txt)
     echo "$launch"
-    sleep 8
-    kill -0 "${launch##* }"
+    sleep 10
+    if ! kill -0 "${launch##* }"; then
+        tail -100 "build/$page.stderr" || true
+        exit 1
+    fi
     xcrun simctl io "$device" screenshot "output/$page.png"
+    kill -0 "${launch##* }"
 done

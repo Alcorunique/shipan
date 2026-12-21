@@ -78,12 +78,18 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: '1'
       - name: Launch app and capture six iPhone screens
         run: bash iosApp/simulator.sh smoke
-        timeout-minutes: 8
+        timeout-minutes: 15
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Shipan-iPhone-screens
+          path: iosApp/output/*.png
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: Shipan-iOS-simulator
           path: |
-            iosApp/output/
+            iosApp/output/*.zip
             shared/build/reports/tests/iosSimulatorArm64Test/
           retention-days: 7
