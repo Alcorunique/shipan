@@ -243,7 +243,7 @@ fun MarketChart(vm:MarketModel,day:Day,metric:Int,info:()->Unit,settings:()->Uni
                 vm.showMacd=!vm.showMacd;vm.settings()
             }.padding(vertical=5.dp))
         }
-        val screen=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+        val screen=with(androidx.compose.ui.platform.LocalDensity.current) { androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height.toDp().value.toInt() }
         val macd=vm.showMacd && !line && !wide
         val bounds=when {
             large -> Modifier.weight(1f)

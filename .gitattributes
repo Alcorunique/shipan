@@ -3,3 +3,6 @@ gradlew text eol=lf
 *.yml text eol=lf
 *.kt text eol=lf
 *.gradle text eol=lf
+*.xcconfig text eol=lf
+*.swift text eol=lf
+.gitignore text eol=lf

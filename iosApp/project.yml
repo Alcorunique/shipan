@@ -1,0 +1,51 @@
+name: Shipan
+options:
+  deploymentTarget:
+    iOS: '16.0'
+  createIntermediateGroups: true
+targets:
+  Shipan:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    configFiles:
+      Debug: ../version.xcconfig
+      Release: ../version.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cn.shipan.app
+        PRODUCT_NAME: Shipan
+        MARKETING_VERSION: $(VERSION_NAME)
+        CURRENT_PROJECT_VERSION: $(VERSION_CODE)
+        SWIFT_VERSION: '5.0'
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        TARGETED_DEVICE_FAMILY: '1'
+        FRAMEWORK_SEARCH_PATHS: $(inherited) $(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)
+        OTHER_LDFLAGS: $(inherited) -framework ShipanKit -lsqlite3 -lc++
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: 食盘
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_CADisableMinimumFrameDurationOnPhone: YES
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: 选择需要识别的餐食照片
+        INFOPLIST_KEY_NSCameraUsageDescription: 拍摄餐食，确认后才能上传识别
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: 录入本餐的食物和份量
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: 将餐食语音转成文字，不支持离线时可能由 Apple 处理
+        INFOPLIST_KEY_UIStatusBarStyle: UIStatusBarStyleLightContent
+        INFOPLIST_KEY_UIViewControllerBasedStatusBarAppearance: NO
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+    preBuildScripts:
+      - name: Build shared Compose framework
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          cd "$SRCROOT/.."
+          ./gradlew :shared:embedAndSignAppleFrameworkForXcode
+schemes:
+  Shipan:
+    build:
+      targets:
+        Shipan: all
+    run:
+      config: Debug
+    archive:
+      config: Release

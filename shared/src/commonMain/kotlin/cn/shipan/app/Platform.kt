@@ -7,7 +7,7 @@ import kotlin.math.abs
 import kotlin.math.roundToLong
 
 typealias LocalDate = kotlinx.datetime.LocalDate
-internal fun localNow() = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
+internal fun localNow() = kotlin.time.Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
 fun LocalDate.plusDays(n: Long) = plus(n, DateTimeUnit.DAY)
 fun LocalDate.minusDays(n: Long) = plusDays(-n)
 fun LocalDate.plusMonths(n: Long) = plus(n, DateTimeUnit.MONTH)

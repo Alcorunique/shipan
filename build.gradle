@@ -9,6 +9,6 @@ buildscript {
     }
 }
 def versionInfo = new Properties()
-file('version.properties').withInputStream { versionInfo.load(it) }
+file('version.xcconfig').withInputStream { versionInfo.load(it) }
 ext.shipanVersion = versionInfo.getProperty('VERSION_NAME')
 ext.shipanCode = versionInfo.getProperty('VERSION_CODE').toInteger()

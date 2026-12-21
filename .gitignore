@@ -19,3 +19,8 @@ local.properties
 *.pem
 key.properties
 keystore.properties
+
+/iosApp/output/
+/iosApp/*.xcodeproj/
+*.xcuserstate
+.DS_Store
