@@ -1,5 +1,24 @@
+// Convert the existing Android vector drawable into the single-size iOS app icon.
+import com.android.ide.common.vectordrawable.VdPreview
+import java.awt.image.BufferedImage
+import javax.imageio.ImageIO
+
 buildscript {
-    repositories { mavenCentral(); google() }
+    repositories {
+        google {
+            content {
+                includeGroupByRegex 'androidx[.].*'
+                includeGroupByRegex 'com[.]android.*'
+                includeGroupByRegex 'com[.]google[.]android.*'
+                includeGroupByRegex 'com[.]google[.]testing.*'
+                includeGroupByRegex 'com[.]google[.]firebase.*'
+            }
+        }
+        if (System.getenv('GITHUB_ACTIONS') == 'true') {
+            maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2/') }
+        }
+        mavenCentral()
+    }
     dependencies {
         classpath 'com.android.tools.build:gradle:9.0.1'
         classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.3.10'
@@ -12,3 +31,22 @@ def versionInfo = new Properties()
 file('version.xcconfig').withInputStream { versionInfo.load(it) }
 ext.shipanVersion = versionInfo.getProperty('VERSION_NAME')
 ext.shipanCode = versionInfo.getProperty('VERSION_CODE').toInteger()
+
+tasks.register("exportAppleIcon") {
+    def logo = file("app/src/main/res/drawable/logo.xml")
+    def output = file("iosApp/Sources/Assets.xcassets/AppIcon.appiconset/AppIcon.png")
+    inputs.file(logo)
+    outputs.file(output)
+    doLast {
+        def errors = new StringBuilder()
+        def vector = VdPreview.getPreviewFromVectorXml(
+            VdPreview.TargetSize.createFromMaxDimension(1024), logo.getText('UTF-8'), errors)
+        if (vector == null || vector.width != 1024 || vector.height != 1024) {
+            throw new GradleException("Cannot compile logo.xml for iOS. " + errors)
+        }
+        def rgb = new BufferedImage(1024,1024,BufferedImage.TYPE_INT_RGB)
+        def graphics = rgb.createGraphics()
+        try { graphics.drawImage(vector,0,0,null) } finally { graphics.dispose() }
+        ImageIO.write(rgb, "png", output)
+    }
+}

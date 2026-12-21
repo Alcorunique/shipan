@@ -1,8 +1,14 @@
-# 食盘 Android 1.0.0
+# 食盘 · Android 与 iOS
 
-用 K 线记录饮食计划执行情况。首次使用时，先填写年龄、身高、体重、性别、活动量并确认计划，随后进入个人盘。可在「我的」切换到模拟盘。个人资料和看盘偏好保存在当前设备。
+[![双端构建](https://github.com/rrrjqy66/shipan/actions/workflows/mobile.yml/badge.svg?branch=main)](https://github.com/rrrjqy66/shipan/actions/workflows/mobile.yml)
 
-从 [GitHub Releases](https://github.com/rrrjqy66/shipan-android/releases/tag/v1.0.0) 下载 `shipan-1.0.0.apk`，支持 Android 8.0 及以上。私有分发包关闭了调试功能，沿用旧版的调试证书。升级前建议在「我的」导出账本，直接覆盖安装，避免卸载丢失本地记录。
+食盘把三餐和运动记录画成 K 线。点开任意一餐，看看热量、蛋白质、碳水和脂肪分别让指数变化了多少。指数描述饮食与计划的匹配度，不能据此推断身体变化。
+
+首次使用时，先填写年龄、身高、体重、性别、活动量并确认计划，随后进入个人盘。可在「我的」切换到模拟盘。个人资料和看盘偏好保存在当前设备。
+
+- **Android 8.0 及以上**　[已发布的 1.0.0 安装包](https://github.com/rrrjqy66/shipan/releases/tag/v1.0.0) 可继续使用。升级前请在「我的」导出账本，保留旧应用并使用相同签名的安装包覆盖升级。
+- **iPhone，iOS 16 及以上**　开发版使用相同的 Compose 页面和 Kotlin 评分逻辑。[GitHub Actions](https://github.com/rrrjqy66/shipan/actions/workflows/mobile.yml) 生成 Apple Silicon 模拟器包及截图。真机安装需要另行签名，目前没有公开 TestFlight 邀请。
+- **开发与更新**　查看[双端维护指南](docs/mobile.md)。版本号由 [version.xcconfig](version.xcconfig) 统一管理。数据保存在本机，可用 JSON 备份在两端手动迁移。
 
 | 个人状态日 K | 行情列表 | 月度复盘 |
 | --- | --- | --- |
@@ -42,7 +48,7 @@
 
 ## DeepSeek
 
-进入「我的 → 配置 API Key」，填写自己的 DeepSeek Key 并保存。可点击「测试连接」，会发出一次简短请求。密钥通过 Android Keystore 保护的 AES-GCM 密钥加密，账本导出不含 API Key。配置后使用官方接口和 deepseek-flash 模型，文字和照片经确认发送，估算结果需核对。复盘可选日期、周、月、年和达标、营养、餐次三个主题，确认前可查看发送摘要。模型调用可能计费。未配置时可使用本机词库、手填和本地分析。
+进入「我的 → 配置 API Key」，填写自己的 DeepSeek Key 并保存。可点击「测试连接」，会发出一次简短请求。Android 使用 Keystore 保护密钥，iOS 使用系统钥匙串，账本导出不含 API Key。配置后使用官方接口和 deepseek-flash 模型，文字和照片经确认发送，估算结果需核对。复盘可选日期、周、月、年和达标、营养、餐次三个主题，确认前可查看发送摘要。模型调用可能计费。未配置时可使用本机词库、手填和本地分析。
 
 保留可选的备用 HTTPS 餐食识别接口。仅在没有配置 DeepSeek 时使用。文字请求为 JSON 对象，字段 text，图片为 image/jpeg。返回 foods 数组，每项含 name、grams、kcal、protein、carbs、fat，可选 uncertainty。营养值按整份计算，缺失或 null 保持未知。备用服务不会收到 DeepSeek Key。
 
@@ -50,13 +56,10 @@
 
 ## 构建与检查
 
-设置 JDK 17 和 Android SDK 36，在项目根目录运行以下命令。
+在 Windows 上安装 JDK 17 和 Android SDK 36 后，可在仓库根目录运行以下命令。
 
 ```powershell
-.\gradlew.bat testDebugUnitTest assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+.\gradlew.bat :shared:testAndroidHostTest :app:assembleDebug
 ```
 
-在原签名环境运行 `.\gradlew.bat -PinternalSigning=true testDebugUnitTest assembleRelease` 可生成私有分发包。此选项仅供内部安装，默认 release 构建不使用调试证书。签名文件不随源码发布。
-
-测试版使用调试签名。单元测试覆盖运动加分、分餐评分、收盘与预览一致性、指数重算、年度样本、均线与 MACD 持平、跨周期聚合、识别数据解析及复盘摘要。模拟器核对了安装、切换账本、看盘操作和密钥配置界面。未使用真实 DeepSeek Key 做端到端联调。
+[双端维护指南](docs/mobile.md) 包含云端构建、Mac 本地调试、旧版升级和真机分发的操作步骤。

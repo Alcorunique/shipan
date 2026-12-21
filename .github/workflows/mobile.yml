@@ -25,6 +25,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
       - run: ./gradlew :shared:testAndroidHostTest :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
@@ -45,6 +47,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
       - uses: actions/cache@v4
         with:
           path: ~/.konan
@@ -67,7 +71,14 @@ jobs:
             shared/build/bin/iosSimulatorArm64/debugFramework
             shared/build/reports/tests/iosSimulatorArm64Test
           key: ${{ steps.framework.outputs.cache-primary-key }}
-      - run: bash iosApp/simulator.sh
+      - name: Build iPhone app with Xcode
+        run: bash iosApp/simulator.sh build
+        timeout-minutes: 8
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+      - name: Launch app and capture six iPhone screens
+        run: bash iosApp/simulator.sh smoke
+        timeout-minutes: 8
       - uses: actions/upload-artifact@v4
         if: always()
         with:
