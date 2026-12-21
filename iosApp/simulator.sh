@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 command -v xcodegen >/dev/null || brew install xcodegen
 xcodegen generate
+grep -A14 "@protocol ShipanKitPlatform <" ../shared/build/bin/iosSimulatorArm64/debugFramework/ShipanKit.framework/Headers/ShipanKit.h || true
 mkdir -p output
 xcodebuild -project Shipan.xcodeproj -scheme Shipan -configuration Debug \
   -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \

@@ -6,8 +6,8 @@ import PhotosUI
 import Speech
 import Security
 
-typealias TextCallback = (String) -> KotlinUnit
-typealias ReplyCallback = (KotlinInt, String) -> KotlinUnit
+typealias TextCallback = (String) -> Void
+typealias ReplyCallback = (KotlinInt, String) -> Void
 
 final class AppleHost: NSObject, ShipanKit.Platform {
     weak var window: UIWindow?
@@ -125,14 +125,14 @@ final class AppleHost: NSObject, ShipanKit.Platform {
         let bytes = UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.85) { _ in
             image.draw(in: CGRect(origin: .zero, size: size))
         }
-        _ = photoHandler?(bytes.base64EncodedString())
+        photoHandler?(bytes.base64EncodedString())
     }
     func dictate(done: @escaping TextCallback) {
         guard let vc = top, speech == nil else { return }
         speech = Dictation()
         speech?.begin(vc) { [weak self] text in
             self?.speech = nil
-            if let text { _ = done(text) }
+            if let text { done(text) }
             else { self?.notice(message: "语音不可用，请检查权限或改用文字。") }
         }
     }
@@ -152,7 +152,7 @@ extension AppleHost: UIDocumentPickerDelegate {
               size > 0, size <= 16*1024*1024, let text = try? String(contentsOf: url, encoding: .utf8) else {
             notice(message: "请选择 16 MB 以内的 JSON 备份。"); return
         }
-        _ = backupHandler?(text)
+        backupHandler?(text)
     }
 }
 
@@ -207,14 +207,14 @@ extension AppleHost {
         return host
     }
     func post(url: String, body: String, jpeg: Bool, authenticated: Bool, done: @escaping ReplyCallback) {
-        guard host(url: url) != nil, let endpoint = URL(string: url) else { _ = done(KotlinInt(int: 0),""); return }
+        guard host(url: url) != nil, let endpoint = URL(string: url) else { done(KotlinInt(int: 0),""); return }
         var request = URLRequest(url: endpoint, timeoutInterval: 50)
         request.httpMethod = "POST"
         request.setValue(jpeg ? "image/jpeg" : "application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         request.httpBody = jpeg ? Data(base64Encoded: body) : Data(body.utf8)
         if authenticated {
             guard url == "https://api.deepseek.com/chat/completions", let token = key() else {
-                _ = done(KotlinInt(int: 401),""); return
+                done(KotlinInt(int: 401),""); return
             }
             request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         }
@@ -222,8 +222,8 @@ extension AppleHost {
         session.dataTask(with: request) { data, response, _ in
             defer { session.finishTasksAndInvalidate() }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            guard let data, data.count <= 512*1024 else { _ = done(KotlinInt(int: 0),""); return }
-            _ = done(KotlinInt(int: Int32(status)), String(data: data, encoding: .utf8) ?? "")
+            guard let data, data.count <= 512*1024 else { done(KotlinInt(int: 0),""); return }
+            done(KotlinInt(int: Int32(status)), String(data: data, encoding: .utf8) ?? "")
         }.resume()
     }
 }
