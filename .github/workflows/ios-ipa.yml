@@ -1,0 +1,47 @@
+name: Build iOS IPA
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios-ipa:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Kotlin iOS Arm64 Release Framework
+        run: ./gradlew :shared:linkReleaseFrameworkIosArm64
+
+      - name: Build unsigned iPhone .ipa
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          set -euo pipefail
+          command -v xcodegen >/dev/null || brew install xcodegen
+          cd iosApp
+          xcodegen generate
+          xcodebuild -project Shipan.xcodeproj -scheme Shipan -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            SHIPAN_PREBUILT=YES \
+            FRAMEWORK_SEARCH_PATHS="$PWD/../shared/build/bin/iosArm64/releaseFramework" \
+            build
+          mkdir -p output/Payload
+          cp -R build/Build/Products/Release-iphoneos/Shipan.app output/Payload/
+          (cd output && zip -r -y Shipan-unsigned.ipa Payload)
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Shipan-iOS-unsigned-ipa
+          path: iosApp/output/Shipan-unsigned.ipa
+          retention-days: 7
